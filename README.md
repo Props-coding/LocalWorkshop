@@ -13,8 +13,7 @@
 
 </div>
 
-<!-- DRAG & DROP localworkshop-launch-web.mp4 ONTO THE BLANK LINE BELOW IN GITHUB'S README WEB EDITOR -->
-
+https://github.com/user-attachments/assets/7f6bafd5-f14b-446a-aa68-5dbddf455432
 
 ---
 
