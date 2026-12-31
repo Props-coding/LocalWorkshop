@@ -1,0 +1,12 @@
+{
+  "game_root_dirs": [
+    "C:\\Games",
+    "D:\\Games",
+    "C:\\Program Files (x86)\\Steam\\steamapps\\common"
+  ],
+  "steam_web_api_key": "",
+  "steamcmd_path": "./bin/steamcmd/steamcmd.exe",
+  "gmad_path": "",
+  "cache_dir": "./cache",
+  "deployment_rules": {}
+}

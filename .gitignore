@@ -1,0 +1,24 @@
+# Local runtime configuration & personal API keys (NEVER commit)
+data/*.json
+!data/config.example.json
+data/runscript_*.txt
+data/*.tmp
+
+# Downloaded Workshop cache & auto-bootstrapped SteamCMD binaries
+cache/
+bin/
+
+# Python bytecode & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+ENV/
+
+# Archives, large rendered media (hosted via GitHub user-attachments), logs & OS metadata
+*.zip
+*.mp4
+*.log
+.DS_Store
+Thumbs.db
