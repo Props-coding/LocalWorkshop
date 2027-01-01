@@ -1,3 +1,7 @@
+
+
+
+
 <div align="center">
 
 <img src=".github/readme/header-dark.svg" width="100%" alt="LocalWorkshop. A Workshop manager for games outside the Steam client.">
@@ -14,7 +18,7 @@
 
 </div>
 
-<!-- DRAG & DROP localworkshop-launch.mp4 ONTO THE BLANK LINE BELOW IN GITHUB'S README WEB EDITOR -->
+https://github.com/user-attachments/assets/aa033ea5-0bf7-4930-8ca6-ad395732a096
 
 
 ---
