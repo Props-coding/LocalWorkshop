@@ -322,6 +322,9 @@ class DeploymentEngine:
         skipped_ids: List[str] = []
 
         for item in game.subscribed_items:
+            if not item.enabled:
+                skipped_ids.append(item.publishedfileid)
+                continue
             if item.local_cache_path and Path(item.local_cache_path).exists():
                 out_path = self.deploy_item(str(app_id), item)
                 item.deployed_target_path = str(out_path)

@@ -38,6 +38,10 @@ export const api = {
     request('/api/steamcmd/bootstrap', { method: 'POST' }),
 
   scanGames: () => request('/api/scan'),
+  searchGames: (q) =>
+    request(`/api/games/search?q=${encodeURIComponent(q)}`),
+  pickFolder: () =>
+    request('/api/system/pick-folder', { method: 'POST' }),
   addManualGame: (payload) =>
     request('/api/games/manual', { method: 'POST', body: JSON.stringify(payload) }),
   removeGame: (appId) =>
@@ -49,12 +53,23 @@ export const api = {
       body: JSON.stringify({ url_or_id: urlOrId }),
     }),
 
-  browseWorkshop: ({ appId, searchText = '', queryType = 'popular', tag = 'All', page = 1 }) => {
+  fetchWorkshopTags: (appId) =>
+    request(`/api/workshop/tags?appid=${encodeURIComponent(appId)}`),
+
+  browseWorkshop: ({
+    appId,
+    searchText = '',
+    queryType = 'popular',
+    requiredTags = [],
+    excludedTags = [],
+    page = 1,
+  }) => {
     const params = new URLSearchParams({
       appid: String(appId),
       search_text: searchText,
       query_type: queryType,
-      tag,
+      required_tags: requiredTags.join(','),
+      excluded_tags: excludedTags.join(','),
       page: String(page),
     });
     return request(`/api/workshop/browse?${params.toString()}`);
@@ -76,6 +91,15 @@ export const api = {
       method: 'DELETE',
     });
   },
+
+  toggleWorkshopMod: (workshopId, enabled, appId = null) =>
+    request(`/api/workshop/${encodeURIComponent(workshopId)}/toggle`, {
+      method: 'POST',
+      body: JSON.stringify({
+        enabled: Boolean(enabled),
+        app_id: appId ? String(appId) : null,
+      }),
+    }),
 
   checkUpdates: (appId = null) =>
     request('/api/workshop/check-updates', {

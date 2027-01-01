@@ -1,4 +1,53 @@
-/* Custom scrollbar & utility styles preserved from mockup/index.html */
+/* LocalWorkshop UI tokens, accessibility, and motion rules */
+/* Explicit interactive cursor feedback */
+button:not(:disabled),
+[role="button"],
+[role="switch"],
+select {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+/* Accessible keyboard focus rings (WCAG 2.1) */
+button:focus-visible,
+[role="switch"]:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+a:focus-visible {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+}
+
+/* A press you can feel. Rows, tabs and list items stay still: they're used too often. */
+@media (prefers-reduced-motion: no-preference) {
+  button.rounded-lg:not(:disabled):active,
+  button.rounded-md:not(:disabled):active {
+    transform: scale(0.97);
+  }
+  #toast-box {
+    transform: translateY(8px);
+    transition: opacity 180ms ease-in, transform 180ms ease-in, bottom 180ms ease-out;
+  }
+  #toast-box:not(.opacity-0) {
+    transform: none;
+    transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+    transition-duration: 260ms;
+  }
+}
+
+/* Keeps a photo's edge visible on the dark background */
+#sidebar-game-list img,
+#browse-cards-grid img,
+#mod-detail-media img {
+  outline: 1px solid rgb(255 255 255 / 0.1);
+  outline-offset: -1px;
+}
+
+/* Custom scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -22,4 +71,16 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+/* Respect user reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

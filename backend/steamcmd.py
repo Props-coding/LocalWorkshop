@@ -26,6 +26,26 @@ from backend.workshop_api import (
 STEAMCMD_ZIP_URL = "https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip"
 
 
+def diagnose_steamcmd_error(out_lines: List[str], exit_code: int) -> str:
+    """Translate raw SteamCMD output into a plain-English explanation for the user."""
+    joined = "\n".join(out_lines).lower()
+    if (
+        "no subscription" in joined
+        or "access denied" in joined
+        or "failed (access denied)" in joined
+        or "failed (no subscription)" in joined
+        or "account does not own" in joined
+    ):
+        return "Steam restricts anonymous Workshop downloads for this game."
+    if "rate limit" in joined or "too many requests" in joined:
+        return "Steam rate-limited anonymous downloads — wait a minute and retry."
+    if "timeout" in joined or "no connection" in joined or "failed (timeout)" in joined:
+        return "SteamCMD timed out connecting to Valve servers — check connection and retry."
+    if "failed (failure)" in joined or "failed (generic)" in joined:
+        return "Steam rejected this download (this game likely blocks anonymous Workshop downloads)."
+    return f"SteamCMD download failed (exit code {exit_code}). Open Activity Console for details."
+
+
 class SteamCMDManager:
     """Manages SteamCMD bootstrap, runscript execution, Workshop downloads, and update checks."""
 
@@ -266,11 +286,12 @@ class SteamCMDManager:
 
         if not download_ok:
             sub_item.status = "error"
+            sub_item.error_message = diagnose_steamcmd_error(out_lines, exit_code)
             self.store.save_manifest()
             self.store.logs.push(
                 "STEAMCMD",
                 f'Warning: SteamCMD exited ({exit_code}) without populating cache for "{sub_item.title}" ({wid}). '
-                "Note: Some Workshop items require owning the base game on a logged-in Steam account.",
+                f"{sub_item.error_message}",
             )
             self.store.logs.notify_state_changed()
             return sub_item
@@ -279,8 +300,9 @@ class SteamCMDManager:
         sub_item.time_updated = remote_ts
         sub_item.remote_time_updated = remote_ts
         sub_item.status = "uptodate"
+        sub_item.error_message = ""
 
-        if deployer is not None:
+        if deployer is not None and sub_item.enabled:
             deployed_path = await asyncio.to_thread(
                 deployer.deploy_item, resolved_app_id, sub_item
             )
@@ -293,6 +315,132 @@ class SteamCMDManager:
         )
         self.store.logs.notify_state_changed()
         return sub_item
+
+    async def subscribe_collection(
+        self,
+        collection_details: Dict[str, Any],
+        app_id: Optional[str] = None,
+        deployer: Any = None,
+    ) -> List[SubscribedItem]:
+        """Batch-subscribe and download all child items in a Steam Workshop collection."""
+        children_ids: List[str] = list(collection_details.get("children_ids") or [])
+        if not children_ids:
+            return []
+
+        child_details = await fetch_published_file_details(
+            children_ids, store=self.store, resolve_authors_xml=False
+        )
+        if not child_details:
+            return []
+
+        fallback_app = str(app_id or collection_details.get("consumer_app_id") or "").strip()
+        queued_pairs: List[Tuple[TrackedGame, SubscribedItem]] = []
+
+        for details in child_details:
+            wid = details["publishedfileid"]
+            resolved_app_id = str(details.get("consumer_app_id") or fallback_app or "").strip()
+            if not resolved_app_id or resolved_app_id == "0":
+                continue
+
+            game = await self.ensure_game_tracked(resolved_app_id)
+            remote_ts = int(details.get("time_updated") or int(time.time()))
+            cache_item_dir = self.get_workshop_cache_item_path(resolved_app_id, wid)
+
+            sub_item = next((m for m in game.subscribed_items if m.publishedfileid == wid), None)
+            if sub_item is None:
+                sub_item = SubscribedItem(
+                    publishedfileid=wid,
+                    title=details["title"],
+                    author=details["author"],
+                    file_size=details["file_size"],
+                    file_size_formatted=details["file_size_formatted"],
+                    preview_url=details["preview_url"],
+                    time_updated=0,
+                    remote_time_updated=remote_ts,
+                    status="downloading",
+                    enabled=True,
+                    error_message="",
+                    local_cache_path=str(cache_item_dir),
+                    deployed_target_path="",
+                )
+                game.subscribed_items.insert(0, sub_item)
+            else:
+                sub_item.title = details["title"]
+                sub_item.remote_time_updated = remote_ts
+                sub_item.status = "downloading"
+                sub_item.error_message = ""
+            queued_pairs.append((game, sub_item))
+
+        if not queued_pairs:
+            return []
+
+        self.store.save_manifest()
+        self.store.logs.notify_state_changed()
+
+        batch_pairs = [(g.app_id, item.publishedfileid) for g, item in queued_pairs]
+        exit_code, out_lines = await self._run_steamcmd_batch(batch_pairs)
+        err_msg = diagnose_steamcmd_error(out_lines, exit_code)
+
+        for g, item in queued_pairs:
+            cache_dir = self.get_workshop_cache_item_path(g.app_id, item.publishedfileid)
+            if cache_dir.exists() and any(cache_dir.iterdir()):
+                item.local_cache_path = str(cache_dir)
+                item.time_updated = item.remote_time_updated or int(time.time())
+                item.status = "uptodate"
+                item.error_message = ""
+                if deployer is not None and item.enabled:
+                    deployed = await asyncio.to_thread(deployer.deploy_item, g.app_id, item)
+                    item.deployed_target_path = str(deployed)
+            else:
+                item.status = "error"
+                item.error_message = err_msg
+
+        self.store.save_manifest()
+        self.store.logs.push(
+            "STEAMCMD",
+            f'Collection "{collection_details.get("title", "")}" finished ({len(queued_pairs)} item(s)).',
+        )
+        self.store.logs.notify_state_changed()
+        return [item for _, item in queued_pairs]
+
+    async def toggle_item_enabled(
+        self,
+        workshop_id: str,
+        enabled: bool,
+        app_id: Optional[str] = None,
+        deployer: Any = None,
+    ) -> Optional[SubscribedItem]:
+        """Enable or disable a subscribed mod without deleting its local cache."""
+        wid = extract_workshop_id(workshop_id)
+        games_to_search = (
+            [self.store.manifest.games[app_id]]
+            if app_id and app_id in self.store.manifest.games
+            else list(self.store.manifest.games.values())
+        )
+
+        for game in games_to_search:
+            item = next((m for m in game.subscribed_items if m.publishedfileid == wid), None)
+            if item is None:
+                continue
+
+            item.enabled = bool(enabled)
+            if not enabled:
+                if deployer is not None:
+                    await asyncio.to_thread(deployer.undeploy_item, item)
+                self.store.logs.push("DAEMON", f'Disabled "{item.title}" ({wid}) — cache preserved.')
+            else:
+                cache_dir = Path(item.local_cache_path) if item.local_cache_path else self.get_workshop_cache_item_path(game.app_id, wid)
+                if deployer is not None and cache_dir.exists() and any(cache_dir.iterdir()):
+                    item.local_cache_path = str(cache_dir)
+                    deployed = await asyncio.to_thread(deployer.deploy_item, game.app_id, item)
+                    item.deployed_target_path = str(deployed)
+                self.store.logs.push("DAEMON", f'Enabled "{item.title}" ({wid}).')
+
+            self.store.save_manifest()
+            self.store.logs.notify_state_changed()
+            return item
+
+        return None
 
     async def check_updates(self, app_id: Optional[str] = None) -> Dict[str, Any]:
         """
@@ -390,7 +538,8 @@ class SteamCMDManager:
         self.store.logs.notify_state_changed()
 
         batch_pairs = [(g.app_id, item.publishedfileid) for g, item in to_update]
-        await self._run_steamcmd_batch(batch_pairs)
+        exit_code, out_lines = await self._run_steamcmd_batch(batch_pairs)
+        err_msg = diagnose_steamcmd_error(out_lines, exit_code)
 
         updated_ids: List[str] = []
         for g, item in to_update:
@@ -399,12 +548,14 @@ class SteamCMDManager:
                 item.local_cache_path = str(cache_dir)
                 item.time_updated = item.remote_time_updated or int(time.time())
                 item.status = "uptodate"
-                if deployer is not None:
+                item.error_message = ""
+                if deployer is not None and item.enabled:
                     deployed = await asyncio.to_thread(deployer.deploy_item, g.app_id, item)
                     item.deployed_target_path = str(deployed)
                 updated_ids.append(item.publishedfileid)
             else:
                 item.status = "error"
+                item.error_message = err_msg
 
         self.store.save_manifest()
         self.store.logs.push(

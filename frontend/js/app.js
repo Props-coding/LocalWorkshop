@@ -2,28 +2,44 @@
  * Main frontend controller wiring UI interactions & SSE streams to LocalWorkshop REST endpoints.
  */
 
-import { api } from './api.js';
-import { appState, activeGame, applyBackendState } from './state.js';
+import { api } from './api.js?v=1.4';
+import { appState, activeGame, applyBackendState } from './state.js?v=1.4';
 import {
   renderAll,
   renderInstalledTab,
   renderBrowseTab,
-  renderWebviewOverlay,
   renderRulesTab,
   renderSidebar,
   renderHeader,
   renderConsole,
   renderManifestJson,
+  buildCardArtwork,
+  formatDate,
+  escapeHtml,
   refreshIcons,
   showToast,
-} from './render.js';
+} from './render.js?v=1.4';
 
 let browseDebounceTimer = null;
+let gameSearchDebounceTimer = null;
 
 async function syncStateFromServer() {
   const payload = await api.getState();
   applyBackendState(payload);
   renderAll();
+}
+
+async function loadTagGroupsForActiveGame() {
+  const game = activeGame();
+  if (!game || appState.browseTagGroupsByApp[game.appId]) return;
+  try {
+    const res = await api.fetchWorkshopTags(game.appId);
+    appState.browseTagGroupsByApp[game.appId] = res.groups || [];
+    renderBrowseTab();
+    refreshIcons();
+  } catch {
+    // Silent fallback if Steam Community is unreachable
+  }
 }
 
 async function loadCatalogForActiveGame(force = false) {
@@ -34,29 +50,39 @@ async function loadCatalogForActiveGame(force = false) {
   const sortSelect = document.getElementById('browse-sort-select');
   const searchText = searchInput ? searchInput.value.trim() : '';
   const queryType = sortSelect ? sortSelect.value : 'popular';
+  const hasFilters =
+    Boolean(searchText) ||
+    appState.browseRequiredTags.length > 0 ||
+    appState.browseExcludedTags.length > 0 ||
+    appState.browsePage > 1;
 
-  if (!force && appState.catalogByApp[game.appId] && !searchText && appState.browseTag === 'All') {
+  if (!force && appState.catalogByApp[game.appId] && !hasFilters) {
     renderBrowseTab();
     refreshIcons();
+    loadTagGroupsForActiveGame();
     return;
   }
 
   appState.browseLoading = true;
   renderBrowseTab();
   refreshIcons();
+  loadTagGroupsForActiveGame();
 
   try {
     const res = await api.browseWorkshop({
       appId: game.appId,
       searchText,
       queryType,
-      tag: appState.browseTag,
+      requiredTags: appState.browseRequiredTags,
+      excludedTags: appState.browseExcludedTags,
+      page: appState.browsePage,
     });
     appState.apiKeyConfigured = Boolean(res.api_key_configured);
     appState.catalogByApp[game.appId] = res.items || [];
-    appState.catalogTagsByApp[game.appId] = res.tags || ['All'];
+    appState.browseTotalByApp[game.appId] = res.total ?? (res.items || []).length;
+    appState.browseTotalPagesByApp[game.appId] = res.total_pages ?? 1;
   } catch (err) {
-    showToast(err.message || 'Failed browsing Workshop');
+    showToast(err.message || 'Failed browsing Workshop', 'error');
   } finally {
     appState.browseLoading = false;
     renderAll();
@@ -77,6 +103,7 @@ function switchWorkspaceTab(tabName) {
 
   document.querySelectorAll('.workspace-tab').forEach((btn) => {
     const isActive = btn.dataset.tab === tabName;
+    btn.setAttribute('aria-selected', String(isActive));
     btn.className = isActive
       ? 'workspace-tab px-4 py-2.5 text-xs font-medium border-b-2 border-sky-400 text-sky-300 flex items-center gap-2 transition'
       : 'workspace-tab px-4 py-2.5 text-xs font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center gap-2 transition';
@@ -92,52 +119,97 @@ function switchWorkspaceTab(tabName) {
   refreshIcons();
 }
 
-async function handleSubscribeOrToggle(workshopIdOrUrl, explicitAppId = null) {
-  const game = activeGame();
-  const targetAppId = explicitAppId || (game ? game.appId : null);
+const workshopIdIn = (text) => String(text).match(/[?&]id=(\d{5,15})/)?.[1] || String(text).match(/^\s*(\d+)\s*$/)?.[1];
 
-  // Check if already subscribed on the active game -> unsubscribe
-  if (game && game.mods.some((m) => m.workshopId === String(workshopIdOrUrl))) {
-    try {
-      const res = await api.unsubscribeWorkshop(workshopIdOrUrl, game.appId);
-      applyBackendState({ games: res.games });
-      renderAll();
-      showToast(`Unsubscribed ${workshopIdOrUrl}`);
-    } catch (err) {
-      showToast(err.message || 'Failed to unsubscribe');
-    }
+async function subscribe(workshopIdOrUrl) {
+  const game = activeGame();
+  const knownId = workshopIdIn(workshopIdOrUrl);
+  const existing = (game?.mods || []).find((m) => m.workshopId === knownId);
+  if (existing && existing.status !== 'error') {
+    showToast(`"${existing.title}" is already in your list`);
     return;
   }
 
+  let wid = null;
   try {
-    // Resolve first via POST /api/workshop/resolve
     const resolved = await api.resolveWorkshop(workshopIdOrUrl);
-    const wid = resolved.publishedfileid;
-    const itemAppId = resolved.consumer_app_id || targetAppId;
+    wid = resolved.publishedfileid;
+    const itemAppId = resolved.consumer_app_id || (game ? game.appId : null);
 
     appState.downloadingIds.add(wid);
-    const hookStatus = document.getElementById('webview-hook-status');
-    if (hookStatus) hookStatus.textContent = `Downloading ${wid}...`;
     renderAll();
 
-    await api.subscribeWorkshop({
-      workshopId: wid,
-      appId: itemAppId,
-      background: true,
-    });
-
-    if (itemAppId) {
-      appState.selectedAppId = String(itemAppId);
-    }
-    showToast(`Queued "${resolved.title}" via SteamCMD`);
+    const res = await api.subscribeWorkshop({ workshopId: wid, appId: itemAppId, background: true });
+    if (itemAppId) appState.selectedAppId = String(itemAppId);
+    showToast(
+      res && res.is_collection
+        ? `Downloading "${resolved.title}" (${res.item_count} mods)`
+        : `Downloading "${resolved.title}"`
+    );
     await syncStateFromServer();
   } catch (err) {
-    showToast(err.message || 'Could not resolve Workshop item');
+    if (wid) appState.downloadingIds.delete(wid);
+    renderAll();
+    showToast(err.message || 'Could not find that Workshop item', 'error');
   }
+}
+
+async function removeMod(workshopId) {
+  const game = activeGame();
+  if (!game) return;
+  const title = game.mods.find((m) => m.workshopId === workshopId)?.title || workshopId;
+  try {
+    const res = await api.unsubscribeWorkshop(workshopId, game.appId);
+    applyBackendState({ games: res.games });
+    renderAll();
+    showToast(`Removed "${title}"`);
+  } catch (err) {
+    showToast(err.message || 'Failed to remove mod', 'error');
+  }
+}
+
+/** Removing deletes the download, so it takes a second click within three seconds. */
+let confirmRemoveTimer = null;
+function askThenRemove(workshopId) {
+  clearTimeout(confirmRemoveTimer);
+  if (appState.confirmRemove === workshopId) {
+    appState.confirmRemove = null;
+    removeMod(workshopId);
+    return;
+  }
+  appState.confirmRemove = workshopId;
+  renderAll();
+  confirmRemoveTimer = setTimeout(() => {
+    appState.confirmRemove = null;
+    renderAll();
+  }, 3000);
+}
+
+/** Dialogs take over the keyboard while open and give focus back when they close. */
+let focusBeforeDialog = null;
+function openDialog(el, firstField) {
+  focusBeforeDialog = document.activeElement;
+  document.getElementById('app-header').inert = true;
+  document.getElementById('app-body').inert = true;
+  el.classList.remove('hidden');
+  firstField?.focus();
+}
+function closeDialog(el) {
+  if (el.classList.contains('hidden')) return;
+  el.classList.add('hidden');
+  document.getElementById('app-header').inert = false;
+  document.getElementById('app-body').inert = false;
+  focusBeforeDialog?.focus?.({ preventScroll: true });
 }
 
 function connectLogStream() {
   const es = new EventSource('/api/logs/stream');
+  let wasConnected = false;
+  es.onopen = () => {
+    // Anything that changed while the connection was down was missed, so catch up.
+    if (wasConnected) syncStateFromServer().catch(() => {});
+    wasConnected = true;
+  };
   es.onmessage = async (ev) => {
     try {
       const payload = JSON.parse(ev.data);
@@ -146,11 +218,7 @@ function connectLogStream() {
         if (appState.logs.length > 500) appState.logs.shift();
         renderConsole();
       } else if (payload.type === 'state_changed') {
-        const hookStatus = document.getElementById('webview-hook-status');
         await syncStateFromServer();
-        if (hookStatus && appState.downloadingIds.size === 0) {
-          hookStatus.textContent = 'Ready';
-        }
       }
     } catch {
       // Ignore malformed SSE frames
@@ -166,9 +234,9 @@ function openSettingsModal() {
   document.getElementById('settings-apikey-input').value =
     appState.config.steam_web_api_key || '';
   document.getElementById('settings-steamcmd-input').value =
-    appState.config.steamcmd_path || './bin/steamcmd/steamcmd.exe';
+    appState.config.steamcmd_path || '';
   document.getElementById('settings-gmad-input').value = appState.config.gmad_path || '';
-  modal.classList.remove('hidden');
+  openDialog(modal, document.getElementById('settings-roots-input'));
 }
 
 async function triggerScanDrives() {
@@ -180,12 +248,12 @@ async function triggerScanDrives() {
     const res = await api.scanGames();
     applyBackendState({ games: res.games });
     renderAll();
-    showToast(`Detected ${res.games.length} local game(s)`);
+    showToast(res.games.length === 1 ? 'Found 1 game' : `Found ${res.games.length} games`);
   } catch (err) {
-    showToast(err.message || 'Scan failed');
+    showToast(err.message || 'Scan failed', 'error');
   } finally {
     icon.classList.remove('animate-spin');
-    label.textContent = 'Scan Drives';
+    label.textContent = 'Scan';
   }
 }
 
@@ -194,7 +262,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   try {
     await syncStateFromServer();
   } catch (err) {
-    showToast(`Backend connection error: ${err.message}`);
+    showToast(`LocalWorkshop isn't responding: ${err.message}`, 'error');
   }
   connectLogStream();
 
@@ -208,10 +276,33 @@ document.addEventListener('DOMContentLoaded', async () => {
     const btn = e.target.closest('[data-select-game]');
     if (!btn) return;
     appState.selectedAppId = btn.dataset.selectGame;
-    appState.browseTag = 'All';
+    appState.confirmRemove = null;
+    appState.browseRequiredTags = [];
+    appState.browseExcludedTags = [];
+    appState.browsePage = 1;
     renderAll();
     if (appState.activeTab === 'browse') {
       loadCatalogForActiveGame(false);
+    }
+  });
+
+  // Global Check All Games for Updates
+  document.getElementById('btn-check-all-games').addEventListener('click', async () => {
+    const icon = document.getElementById('check-all-games-icon');
+    if (icon) icon.classList.add('animate-spin');
+    try {
+      const res = await api.checkUpdates(null);
+      applyBackendState({ games: res.games });
+      renderAll();
+      showToast(
+        res.outdated > 0
+          ? `${res.outdated} update(s) available across all games`
+          : `Checked ${res.checked} mod(s): all up to date`
+      );
+    } catch (err) {
+      showToast(err.message || 'Global update check failed', 'error');
+    } finally {
+      if (icon) icon.classList.remove('animate-spin');
     }
   });
 
@@ -222,27 +313,45 @@ document.addEventListener('DOMContentLoaded', async () => {
   // SteamCMD Bootstrap click in Daemon Status card
   document.getElementById('status-steamcmd').addEventListener('click', async () => {
     if (appState.steamcmdReady || appState.steamcmdBootstrapping) return;
-    showToast('Bootstrapping official SteamCMD...');
+    showToast('Downloading SteamCMD from Valve...');
     try {
       await api.bootstrapSteamCmd();
       await syncStateFromServer();
-      showToast('SteamCMD ready!');
+      showToast('SteamCMD is ready');
     } catch (err) {
-      showToast(err.message || 'SteamCMD bootstrap failed');
+      showToast(err.message || 'SteamCMD bootstrap failed', 'error');
     }
   });
 
-  // Untrack Game Button
-  document.getElementById('btn-remove-game').addEventListener('click', async () => {
+  // Untrack Game Button (2-click inline confirmation)
+  const removeGameBtn = document.getElementById('btn-remove-game');
+  removeGameBtn.addEventListener('click', async () => {
     const game = activeGame();
     if (!game) return;
+    if (removeGameBtn.dataset.confirmPending !== '1') {
+      removeGameBtn.dataset.confirmPending = '1';
+      removeGameBtn.classList.add('bg-rose-500/20', 'text-rose-300', 'border-rose-400/40');
+      removeGameBtn.innerHTML = `<span class="text-xs font-semibold">Confirm?</span>`;
+      clearTimeout(removeGameBtn.__confirmTimer);
+      removeGameBtn.__confirmTimer = setTimeout(() => {
+        removeGameBtn.dataset.confirmPending = '0';
+        removeGameBtn.classList.remove('bg-rose-500/20', 'text-rose-300', 'border-rose-400/40');
+        removeGameBtn.innerHTML = `<i data-lucide="trash-2" class="w-3.5 h-3.5"></i>`;
+        refreshIcons();
+      }, 3000);
+      return;
+    }
+    clearTimeout(removeGameBtn.__confirmTimer);
+    removeGameBtn.dataset.confirmPending = '0';
+    removeGameBtn.classList.remove('bg-rose-500/20', 'text-rose-300', 'border-rose-400/40');
+    removeGameBtn.innerHTML = `<i data-lucide="trash-2" class="w-3.5 h-3.5"></i>`;
     try {
       const res = await api.removeGame(game.appId);
       applyBackendState({ games: res.games });
       renderAll();
-      showToast(`Untracked ${game.title}`);
+      showToast(`Stopped managing ${game.title}. Its installed mods were left in place.`);
     } catch (err) {
-      showToast(err.message || 'Could not untrack game');
+      showToast(err.message || 'Could not remove game', 'error');
     }
   });
 
@@ -262,21 +371,26 @@ document.addEventListener('DOMContentLoaded', async () => {
           : `Checked ${res.checked} mod(s): all up to date`
       );
     } catch (err) {
-      showToast(err.message || 'Update check failed');
+      showToast(err.message || 'Update check failed', 'error');
     } finally {
       icon.classList.remove('animate-spin');
     }
   });
 
-  // Check & Update All
+  // Smart Check / Update All Button
   document.getElementById('btn-update-all').addEventListener('click', async () => {
     const game = activeGame();
     if (!game) return;
-    try {
-      await api.updateAll(game.appId, true);
-      showToast(`Started batch check & update for ${game.title}`);
-    } catch (err) {
-      showToast(err.message || 'Batch update failed');
+    const outdatedCount = (game.mods || []).filter((m) => m.status === 'outdated').length;
+    if (outdatedCount > 0) {
+      try {
+        await api.updateAll(game.appId, true);
+        showToast(`Updating ${outdatedCount} outdated mod(s) for ${game.title}`);
+      } catch (err) {
+        showToast(err.message || 'Batch update failed', 'error');
+      }
+    } else {
+      document.getElementById('btn-check-updates').click();
     }
   });
 
@@ -285,12 +399,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     const input = document.getElementById('quick-add-input');
     const raw = input.value.trim();
     if (!raw) {
-      showToast('Paste a Steam Workshop URL or numeric ID');
+      showToast('Paste a Steam Workshop link or ID first', 'error');
       return;
     }
     input.value = '';
-    const game = activeGame();
-    await handleSubscribeOrToggle(raw, game ? game.appId : null);
+    await subscribe(raw);
   };
 
   document.getElementById('btn-quick-fetch').addEventListener('click', submitQuickFetch);
@@ -320,21 +433,49 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Installed Mods Table Actions
   document.getElementById('installed-mods-tbody').addEventListener('click', async (e) => {
+    const toggleBtn = e.target.closest('[data-toggle-mod-enabled]');
+    const steamBtn = e.target.closest('[data-open-steam-mod]');
     const updBtn = e.target.closest('[data-update-mod]');
     const folderBtn = e.target.closest('[data-open-folder]');
     const unsubBtn = e.target.closest('[data-unsub-mod]');
     const game = activeGame();
     if (!game) return;
 
-    if (updBtn) {
+    if (steamBtn) {
+      const wid = steamBtn.dataset.openSteamMod;
+      const url = `https://steamcommunity.com/sharedfiles/filedetails/?id=${wid}`;
+      try {
+        await api.openWebview(game.appId, url);
+      } catch {
+        window.open(url, '_blank');
+      }
+      return;
+    }
+
+    if (toggleBtn) {
+      const wid = toggleBtn.dataset.toggleModEnabled;
+      const nextEnabled = toggleBtn.dataset.nextEnabled === '1';
+      try {
+        const res = await api.toggleWorkshopMod(wid, nextEnabled, game.appId);
+        applyBackendState({ games: res.games });
+        renderAll();
+        showToast(nextEnabled ? 'Mod turned on' : 'Mod turned off. Its download is kept.');
+      } catch (err) {
+        showToast(err.message || 'Could not toggle mod', 'error');
+        await syncStateFromServer();
+      }
+    } else if (updBtn) {
       const wid = updBtn.dataset.updateMod;
       appState.downloadingIds.add(wid);
       renderAll();
       try {
         await api.subscribeWorkshop({ workshopId: wid, appId: game.appId, background: true });
-        showToast(`Updating Workshop item ${wid}...`);
+        const title = game.mods.find((m) => m.workshopId === wid)?.title || wid;
+        showToast(`Updating "${title}"`);
       } catch (err) {
-        showToast(err.message || 'Failed to update mod');
+        appState.downloadingIds.delete(wid);
+        renderAll();
+        showToast(err.message || 'Failed to update mod', 'error');
       }
     } else if (folderBtn) {
       const wid = folderBtn.dataset.openFolder;
@@ -342,117 +483,226 @@ document.addEventListener('DOMContentLoaded', async () => {
         const res = await api.openFolder(game.appId, wid);
         showToast(`Folder: ${res.path}`);
       } catch (err) {
-        showToast(err.message || 'Could not open folder');
+        showToast(err.message || 'Could not open folder', 'error');
       }
     } else if (unsubBtn) {
-      const wid = unsubBtn.dataset.unsubMod;
-      try {
-        const res = await api.unsubscribeWorkshop(wid, game.appId);
-        applyBackendState({ games: res.games });
-        renderAll();
-        showToast(`Unsubscribed ${wid}`);
-      } catch (err) {
-        showToast(err.message || 'Failed to unsubscribe');
-      }
+      askThenRemove(unsubBtn.dataset.unsubMod);
     }
   });
 
-  // Browse Mode Switcher
-  document.getElementById('btn-browse-mode-native').addEventListener('click', () => {
-    appState.browseMode = 'native';
-    document.getElementById('btn-browse-mode-native').className =
-      'px-3 py-1.5 rounded-md text-xs font-medium bg-card text-sky-300 border border-sky-400/30 flex items-center gap-1.5 transition';
-    document.getElementById('btn-browse-mode-webview').className =
-      'px-3 py-1.5 rounded-md text-xs font-medium text-slate-400 hover:text-slate-200 flex items-center gap-1.5 transition';
-    document.getElementById('browse-native-wrapper').classList.remove('hidden');
-    document.getElementById('browse-webview-wrapper').classList.add('hidden');
-  });
+  // Browse Search, Sort, Steam Facet Sidebar (+/-), Pagination & Mod Detail Modal
+  const modDetailModal = document.getElementById('mod-detail-modal');
+  let activeDetailItem = null;
 
-  document.getElementById('btn-browse-mode-webview').addEventListener('click', () => {
-    appState.browseMode = 'webview';
-    document.getElementById('btn-browse-mode-webview').className =
-      'px-3 py-1.5 rounded-md text-xs font-medium bg-card text-sky-300 border border-sky-400/30 flex items-center gap-1.5 transition';
-    document.getElementById('btn-browse-mode-native').className =
-      'px-3 py-1.5 rounded-md text-xs font-medium text-slate-400 hover:text-slate-200 flex items-center gap-1.5 transition';
-    document.getElementById('browse-native-wrapper').classList.add('hidden');
-    document.getElementById('browse-webview-wrapper').classList.remove('hidden');
-    renderBrowseTab();
+  const closeModDetail = () => {
+    activeDetailItem = null;
+    if (modDetailModal) closeDialog(modDetailModal);
+  };
+
+  const openModDetail = (item) => {
+    const game = activeGame();
+    if (!item || !game || !modDetailModal) return;
+    activeDetailItem = item;
+    document.getElementById('mod-detail-media').innerHTML = item.preview_url
+      ? `<img src="${escapeHtml(item.preview_url)}" alt="" class="w-full h-full object-cover" />`
+      : buildCardArtwork(item);
+    document.getElementById('mod-detail-title').textContent = item.title;
+    document.getElementById('mod-detail-meta').textContent = `${item.author ? `by ${item.author} • ` : ''}${item.size} • Updated ${formatDate(item.updated || item.time_updated)} • ID ${item.workshopId}`;
+    document.getElementById('mod-detail-tags').innerHTML = (item.tags || [])
+      .map(
+        (t) =>
+          `<span class="px-2 py-0.5 rounded bg-card border border-stroke text-[11px] text-slate-300">${escapeHtml(t)}</span>`
+      )
+      .join('');
+    document.getElementById('mod-detail-desc').textContent =
+      item.raw_description || item.description || 'No description provided.';
+
+    const isSub = (game.mods || []).some((m) => m.workshopId === item.workshopId);
+    const subBtn = document.getElementById('btn-mod-detail-sub');
+    subBtn.textContent = isSub ? 'Remove Mod' : 'Subscribe & Download';
+    subBtn.className = isSub
+      ? 'px-4 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-400/40 font-semibold text-xs inline-flex items-center gap-1.5 transition'
+      : 'px-4 py-1.5 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 font-semibold text-xs inline-flex items-center gap-1.5 transition';
+
+    openDialog(modDetailModal, subBtn);
     refreshIcons();
+  };
+
+  document.getElementById('btn-close-mod-detail').addEventListener('click', closeModDetail);
+  modDetailModal.addEventListener('click', (e) => {
+    if (e.target === modDetailModal) closeModDetail();
+  });
+  document.getElementById('btn-mod-detail-steam').addEventListener('click', async () => {
+    const game = activeGame();
+    if (!activeDetailItem || !game) return;
+    const url = `https://steamcommunity.com/sharedfiles/filedetails/?id=${activeDetailItem.workshopId}`;
+    try {
+      await api.openWebview(game.appId, url);
+    } catch {
+      window.open(url, '_blank');
+    }
+  });
+  document.getElementById('btn-mod-detail-sub').addEventListener('click', async () => {
+    const game = activeGame();
+    if (!activeDetailItem || !game) return;
+    const wid = activeDetailItem.workshopId;
+    const isSub = (game.mods || []).some((m) => m.workshopId === wid);
+    closeModDetail();
+    // "Remove Mod" in the dialog is already a second, deliberate click.
+    await (isSub ? removeMod(wid) : subscribe(wid));
   });
 
   document.getElementById('browse-search-input').addEventListener('input', () => {
     clearTimeout(browseDebounceTimer);
-    browseDebounceTimer = setTimeout(() => loadCatalogForActiveGame(true), 350);
+    browseDebounceTimer = setTimeout(() => {
+      appState.browsePage = 1;
+      loadCatalogForActiveGame(true);
+    }, 350);
   });
 
   document.getElementById('browse-sort-select').addEventListener('change', () => {
+    appState.browsePage = 1;
     loadCatalogForActiveGame(true);
   });
 
-  document.getElementById('browse-tags-container').addEventListener('click', (e) => {
-    const tagBtn = e.target.closest('[data-browse-tag]');
-    if (!tagBtn) return;
-    appState.browseTag = tagBtn.dataset.browseTag;
+  document.getElementById('btn-browse-prev').addEventListener('click', () => {
+    if (appState.browsePage > 1) {
+      appState.browsePage -= 1;
+      loadCatalogForActiveGame(true);
+    }
+  });
+
+  document.getElementById('btn-browse-next').addEventListener('click', () => {
+    appState.browsePage += 1;
     loadCatalogForActiveGame(true);
   });
 
   document.getElementById('panel-browse').addEventListener('click', async (e) => {
     const subBtn = e.target.closest('[data-toggle-sub]');
     if (subBtn) {
-      const game = activeGame();
-      await handleSubscribeOrToggle(subBtn.dataset.toggleSub, game ? game.appId : null);
+      const wid = subBtn.dataset.toggleSub;
+      const isSub = (activeGame()?.mods || []).some((m) => m.workshopId === wid);
+      if (isSub) askThenRemove(wid);
+      else await subscribe(wid);
       return;
     }
 
-    const openItemWebview = e.target.closest('[data-open-item-webview]');
-    if (openItemWebview) {
+    const detailBtn = e.target.closest('[data-open-mod-detail]');
+    if (detailBtn) {
       const game = activeGame();
-      const wid = openItemWebview.dataset.openItemWebview;
-      const targetUrl = `https://steamcommunity.com/sharedfiles/filedetails/?id=${wid}`;
-      const res = await api.openWebview(game ? game.appId : '108600', targetUrl);
-      showToast(res.opened ? 'Opened Workshop item in Edge WebView2' : res.message);
+      if (!game) return;
+      const wid = detailBtn.dataset.openModDetail;
+      const item = (appState.catalogByApp[game.appId] || []).find((i) => i.workshopId === wid);
+      if (item) openModDetail(item);
+      return;
     }
-  });
 
-  document.getElementById('webview-item-selector').addEventListener('change', () => {
-    const game = activeGame();
-    if (!game) return;
-    const items = appState.catalogByApp[game.appId] || [];
-    renderWebviewOverlay(items);
+    const incBtn = e.target.closest('[data-facet-include]');
+    if (incBtn) {
+      const tag = incBtn.dataset.facetInclude;
+      appState.browseExcludedTags = appState.browseExcludedTags.filter((t) => t !== tag);
+      if (appState.browseRequiredTags.includes(tag)) {
+        appState.browseRequiredTags = appState.browseRequiredTags.filter((t) => t !== tag);
+      } else {
+        appState.browseRequiredTags = [...appState.browseRequiredTags, tag];
+      }
+      appState.browsePage = 1;
+      loadCatalogForActiveGame(true);
+      return;
+    }
+
+    const excBtn = e.target.closest('[data-facet-exclude]');
+    if (excBtn) {
+      const tag = excBtn.dataset.facetExclude;
+      appState.browseRequiredTags = appState.browseRequiredTags.filter((t) => t !== tag);
+      if (appState.browseExcludedTags.includes(tag)) {
+        appState.browseExcludedTags = appState.browseExcludedTags.filter((t) => t !== tag);
+      } else {
+        appState.browseExcludedTags = [...appState.browseExcludedTags, tag];
+      }
+      appState.browsePage = 1;
+      loadCatalogForActiveGame(true);
+      return;
+    }
+
+    const remReq = e.target.closest('[data-remove-req-tag]');
+    if (remReq) {
+      appState.browseRequiredTags = appState.browseRequiredTags.filter(
+        (t) => t !== remReq.dataset.removeReqTag
+      );
+      appState.browsePage = 1;
+      loadCatalogForActiveGame(true);
+      return;
+    }
+
+    const remExc = e.target.closest('[data-remove-exc-tag]');
+    if (remExc) {
+      appState.browseExcludedTags = appState.browseExcludedTags.filter(
+        (t) => t !== remExc.dataset.removeExcTag
+      );
+      appState.browsePage = 1;
+      loadCatalogForActiveGame(true);
+      return;
+    }
+
+    if (e.target.closest('#btn-clear-browse-filters')) {
+      appState.browseRequiredTags = [];
+      appState.browseExcludedTags = [];
+      appState.browsePage = 1;
+      loadCatalogForActiveGame(true);
+    }
   });
 
   document.getElementById('btn-launch-live-webview').addEventListener('click', async () => {
     const game = activeGame();
     if (!game) return;
-    const urlInput = document.getElementById('webview-url-input');
-    const customUrl = urlInput ? urlInput.value.trim() : '';
     try {
-      const res = await api.openWebview(game.appId, customUrl || null);
-      showToast(
-        res.opened
-          ? `Opened Steam Workshop WebView2 for ${game.title}`
-          : res.message || 'WebView requires desktop window mode'
-      );
+      const res = await api.openWebview(game.appId, null);
+      if (!res.opened) showToast(res.message || 'Could not open Steam Workshop', 'error');
     } catch (err) {
-      showToast(err.message || 'Failed opening WebView');
+      showToast(err.message || 'Failed opening Steam Workshop', 'error');
+    }
+  });
+
+  // Deployment Rules edits stay a draft until saved
+  const editRule = (change) => {
+    const game = activeGame();
+    if (!game) return;
+    const draft = appState.ruleDraft?.appId === game.appId ? appState.ruleDraft : { appId: game.appId };
+    appState.ruleDraft = { ...draft, ...change };
+    renderRulesTab();
+    refreshIcons();
+  };
+  document.getElementById('rule-target-path-input').addEventListener('input', (e) => {
+    editRule({ targetPath: e.target.value });
+  });
+
+  const saveRule = async (game) => {
+    const draft = appState.ruleDraft?.appId === game.appId ? appState.ruleDraft : {};
+    const res = await api.saveRule(game.appId, {
+      mode: draft.mode ?? game.mode,
+      target_path: (draft.targetPath ?? game.targetPath ?? '').trim(),
+      auto_update_on_launch: game.autoUpdateOnLaunch,
+    });
+    appState.ruleDraft = null;
+    return res;
+  };
+
+  document.getElementById('btn-pick-rule-folder').addEventListener('click', async () => {
+    try {
+      const res = await api.pickFolder();
+      if (res && res.path) {
+        editRule({ targetPath: res.path });
+      }
+    } catch (err) {
+      showToast(err.message || 'Could not open folder picker', 'error');
     }
   });
 
   // Deployment Rules Tab Controls
   document.getElementById('rule-strategy-cards').addEventListener('click', (e) => {
     const card = e.target.closest('[data-rule-mode]');
-    const game = activeGame();
-    if (!card || !game) return;
-    game.mode = card.dataset.ruleMode;
-    renderRulesTab();
-    refreshIcons();
-  });
-
-  document.getElementById('btn-toggle-autolaunch').addEventListener('click', () => {
-    const game = activeGame();
-    if (!game) return;
-    game.autoUpdateOnLaunch = !game.autoUpdateOnLaunch;
-    renderRulesTab();
+    if (card) editRule({ mode: card.dataset.ruleMode });
   });
 
   document.getElementById('btn-save-rule').addEventListener('click', async () => {
@@ -460,20 +710,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!game) return;
     const targetPath = document.getElementById('rule-target-path-input').value.trim();
     if (!targetPath) {
-      showToast('Enter a target deployment path');
+      showToast('Enter the folder mods should go to', 'error');
       return;
     }
     try {
-      const res = await api.saveRule(game.appId, {
-        mode: game.mode,
-        target_path: targetPath,
-        auto_update_on_launch: game.autoUpdateOnLaunch,
-      });
+      const res = await saveRule(game);
       applyBackendState({ games: res.games });
       renderAll();
-      showToast('Deployment rule saved to config.json');
+      showToast(`Saved. Press "Deploy Cached Mods Now" to move mods you already have.`);
     } catch (err) {
-      showToast(err.message || 'Could not save rule');
+      showToast(err.message || 'Could not save rule', 'error');
     }
   });
 
@@ -481,38 +727,43 @@ document.addEventListener('DOMContentLoaded', async () => {
     const game = activeGame();
     if (!game) return;
     try {
-      // Save rule first so target path & mode match what's visible on screen
-      const targetPath = document.getElementById('rule-target-path-input').value.trim();
-      if (targetPath) {
-        await api.saveRule(game.appId, {
-          mode: game.mode,
-          target_path: targetPath,
-          auto_update_on_launch: game.autoUpdateOnLaunch,
-        });
-      }
+      // Save first, so mods go where the screen says they will
+      if (document.getElementById('rule-target-path-input').value.trim()) await saveRule(game);
       const res = await api.deployGame(game.appId);
       applyBackendState({ games: res.games });
       renderAll();
-      showToast(`Deployed ${res.deployed_count} cached mod(s) (${res.mode})`);
+      const mods = (n) => (n === 1 ? '1 mod' : `${n} mods`);
+      if (res.failed_count > 0) {
+        showToast(`${mods(res.deployed_count)} in place, ${res.failed_count} failed. See Installed Mods.`, 'error');
+      } else {
+        showToast(`${mods(res.deployed_count)} in place`);
+      }
     } catch (err) {
-      showToast(err.message || 'Deployment failed');
+      showToast(err.message || 'Deployment failed', 'error');
     }
   });
 
   // Manifest JSON Slide-Over Drawer
   const openManifest = async () => {
+    const settingsM = document.getElementById('settings-modal');
+    if (settingsM) closeDialog(settingsM);
     try {
       appState.manifestRaw = await api.getManifest();
       renderManifestJson();
     } catch (err) {
-      showToast(err.message || 'Failed loading workshop_manifest.json');
+      showToast(err.message || 'Failed loading workshop_manifest.json', 'error');
     }
     document.getElementById('manifest-backdrop').classList.remove('hidden');
-    document.getElementById('manifest-drawer').classList.remove('translate-x-full');
+    const drawer = document.getElementById('manifest-drawer');
+    drawer.inert = false;
+    drawer.classList.remove('translate-x-full');
+    document.getElementById('btn-close-manifest').focus();
   };
   const closeManifest = () => {
     document.getElementById('manifest-backdrop').classList.add('hidden');
-    document.getElementById('manifest-drawer').classList.add('translate-x-full');
+    const drawer = document.getElementById('manifest-drawer');
+    drawer.classList.add('translate-x-full');
+    drawer.inert = true;
   };
   document.getElementById('btn-open-manifest').addEventListener('click', openManifest);
   document.getElementById('btn-close-manifest').addEventListener('click', closeManifest);
@@ -539,6 +790,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     document
       .getElementById('bottom-console')
       .classList.toggle('hidden', !appState.consoleVisible);
+    // Keep messages clear of the open log panel
+    document.getElementById('toast-box').classList.toggle('bottom-5', !appState.consoleVisible);
+    document.getElementById('toast-box').classList.toggle('bottom-44', appState.consoleVisible);
   });
 
   document.getElementById('btn-clear-console').addEventListener('click', async () => {
@@ -547,10 +801,109 @@ document.addEventListener('DOMContentLoaded', async () => {
     renderConsole();
   });
 
-  // Register Custom Game Path Modal
+  // Add Game Modal + Steam Name Search + Native Folder Picker
   const customModal = document.getElementById('custom-game-modal');
-  const openCustomModal = () => customModal.classList.remove('hidden');
-  const closeCustomModal = () => customModal.classList.add('hidden');
+  const gameSearchInput = document.getElementById('custom-game-search-input');
+  const gameSearchResults = document.getElementById('custom-game-search-results');
+
+  const customErrorBox = document.getElementById('custom-game-error');
+  const setCustomError = (msg) => {
+    if (!customErrorBox) return;
+    if (!msg) {
+      customErrorBox.textContent = '';
+      customErrorBox.classList.add('hidden');
+    } else {
+      customErrorBox.textContent = msg;
+      customErrorBox.classList.remove('hidden');
+    }
+  };
+
+  const openCustomModal = () => {
+    if (gameSearchInput) gameSearchInput.value = '';
+    if (gameSearchResults) {
+      gameSearchResults.innerHTML = '';
+      gameSearchResults.classList.add('hidden');
+    }
+    setCustomError('');
+    openDialog(customModal, gameSearchInput);
+  };
+  const closeCustomModal = () => {
+    setCustomError('');
+    closeDialog(customModal);
+  };
+
+  if (gameSearchInput && gameSearchResults) {
+    gameSearchInput.addEventListener('input', () => {
+      const q = gameSearchInput.value.trim();
+      clearTimeout(gameSearchDebounceTimer);
+      if (q.length < 2) {
+        gameSearchResults.innerHTML = '';
+        gameSearchResults.classList.add('hidden');
+        return;
+      }
+      gameSearchDebounceTimer = setTimeout(async () => {
+        try {
+          const res = await api.searchGames(q);
+          const items = res.items || [];
+          if (items.length === 0) {
+            gameSearchResults.innerHTML = `<div class="px-3 py-2 text-[11px] text-slate-400">No Steam games found.</div>`;
+          } else {
+            gameSearchResults.innerHTML = items
+              .map(
+                (it) => `
+                  <button type="button" data-pick-game-appid="${escapeHtml(it.appId)}" data-pick-game-title="${escapeHtml(it.title)}" class="w-full text-left px-3 py-2 hover:bg-hover flex items-center gap-2.5 transition">
+                    <img src="${escapeHtml(it.headerImage)}" alt="" class="w-10 h-5 rounded object-cover bg-base shrink-0" onerror="this.style.display='none'" />
+                    <span class="text-xs text-slate-100 truncate flex-1">${escapeHtml(it.title)}</span>
+                    <span class="font-mono text-[10px] text-sky-300 shrink-0">${escapeHtml(it.appId)}</span>
+                  </button>
+                `
+              )
+              .join('');
+          }
+          gameSearchResults.classList.remove('hidden');
+        } catch {
+          gameSearchResults.classList.add('hidden');
+        }
+      }, 280);
+    });
+
+    gameSearchResults.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-pick-game-appid]');
+      if (!btn) return;
+      document.getElementById('custom-appid-input').value = btn.dataset.pickGameAppid;
+      document.getElementById('custom-title-input').value = btn.dataset.pickGameTitle;
+      gameSearchInput.value = btn.dataset.pickGameTitle;
+      gameSearchResults.classList.add('hidden');
+    });
+  }
+
+  document.getElementById('btn-pick-custom-folder').addEventListener('click', async () => {
+    try {
+      const res = await api.pickFolder();
+      if (res && res.path) {
+        document.getElementById('custom-path-input').value = res.path;
+      }
+    } catch (err) {
+      showToast(err.message || 'Could not open folder picker', 'error');
+    }
+  });
+
+  document.getElementById('btn-pick-scan-root').addEventListener('click', async () => {
+    try {
+      const res = await api.pickFolder();
+      if (res && res.path) {
+        const ta = document.getElementById('settings-roots-input');
+        const current = ta.value.trim();
+        const lines = current ? current.split(/\r?\n/).map((s) => s.trim()) : [];
+        if (!lines.includes(res.path)) {
+          lines.push(res.path);
+          ta.value = lines.join('\n');
+        }
+      }
+    } catch (err) {
+      showToast(err.message || 'Could not open folder picker', 'error');
+    }
+  });
 
   document.getElementById('btn-open-custom-modal').addEventListener('click', openCustomModal);
   document.getElementById('btn-empty-custom').addEventListener('click', openCustomModal);
@@ -564,16 +917,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     const installPath = document.getElementById('custom-path-input').value.trim();
 
     if (!appId || !installPath) {
-      showToast('Please enter Steam AppID and Game Install Path');
+      setCustomError('Enter both a Steam AppID (or search by name above) and a Game Install Path.');
       return;
     }
+    setCustomError('');
 
     try {
       const res = await api.addManualGame({
         app_id: appId,
         install_path: installPath,
         title: title || null,
-        mode,
+        mode: mode || null,
       });
       appState.selectedAppId = String(res.app_id);
       applyBackendState({ games: res.games });
@@ -582,15 +936,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       document.getElementById('custom-appid-input').value = '';
       document.getElementById('custom-path-input').value = '';
       renderAll();
-      showToast(`Registered AppID ${res.app_id}`);
+      const added = res.games.find((g) => g.appId === String(res.app_id));
+      showToast(`Added ${added ? added.title : 'game'}`);
     } catch (err) {
-      showToast(err.message || 'Could not register game');
+      setCustomError(err.message || 'Could not add game');
     }
   });
 
   // Settings Modal (config.json)
   const settingsModal = document.getElementById('settings-modal');
-  const closeSettingsModal = () => settingsModal.classList.add('hidden');
+  const closeSettingsModal = () => closeDialog(settingsModal);
 
   document.getElementById('btn-open-settings').addEventListener('click', openSettingsModal);
   document.getElementById('btn-empty-settings').addEventListener('click', openSettingsModal);
@@ -622,9 +977,20 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (appState.activeTab === 'browse') {
         await loadCatalogForActiveGame(true);
       }
-      showToast('Saved configuration to data/config.json');
+      showToast('Settings saved');
     } catch (err) {
-      showToast(err.message || 'Failed saving settings');
+      showToast(err.message || 'Failed saving settings', 'error');
+    }
+  });
+
+  // Global Escape key closes open modals & drawers
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (modDetailModal && !modDetailModal.classList.contains('hidden')) closeModDetail();
+    if (!customModal.classList.contains('hidden')) closeCustomModal();
+    if (!settingsModal.classList.contains('hidden')) closeSettingsModal();
+    if (!document.getElementById('manifest-backdrop').classList.contains('hidden')) {
+      closeManifest();
     }
   });
 });

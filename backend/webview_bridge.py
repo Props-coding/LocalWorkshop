@@ -296,6 +296,7 @@ class WebViewController:
         self._lock = threading.Lock()
         self.api_base_url: str = "http://127.0.0.1:48920"
         self.webview_module: Any = None
+        self.main_window: Any = None
         self.child_window: Any = None
         self.current_app_id: str = "108600"
         self.current_url: str = ""
@@ -303,6 +304,37 @@ class WebViewController:
     def attach_runtime(self, webview_module: Any, api_base_url: str) -> None:
         self.webview_module = webview_module
         self.api_base_url = api_base_url.rstrip("/")
+
+    def attach_main_window(self, window: Any) -> None:
+        self.main_window = window
+
+    def pick_folder(self, title: str = "Select Game Folder") -> Optional[str]:
+        """Open a native OS folder picker via pywebview (with tkinter fallback)."""
+        if self.webview_module is not None and self.main_window is not None:
+            try:
+                folder_dialog = getattr(self.webview_module, "FOLDER_DIALOG", None)
+                if folder_dialog is None and hasattr(self.webview_module, "FileDialog"):
+                    folder_dialog = self.webview_module.FileDialog.FOLDER
+                result = self.main_window.create_file_dialog(folder_dialog)
+                if result and isinstance(result, (list, tuple)) and len(result) > 0:
+                    return str(result[0])
+                return None
+            except Exception as exc:
+                self.store.logs.push("DAEMON", f"pywebview folder dialog fallback: {exc}")
+
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+
+            root = tk.Tk()
+            root.withdraw()
+            root.attributes("-topmost", True)
+            chosen = filedialog.askdirectory(title=title)
+            root.destroy()
+            return str(chosen) if chosen else None
+        except Exception as exc:
+            self.store.logs.push("DAEMON", f"Native folder picker unavailable: {exc}")
+            return None
 
     def get_subscribed_ids(self, app_id: Optional[str] = None) -> List[str]:
         if app_id and app_id in self.store.manifest.games:

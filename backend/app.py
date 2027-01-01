@@ -25,6 +25,7 @@ from backend.models import (
     ResolveWorkshopRequest,
     RuleUpdateRequest,
     SubscribeRequest,
+    ToggleModRequest,
     UpdateAllRequest,
     WebViewOpenRequest,
     mode_display_label,
@@ -34,7 +35,7 @@ from backend.scanner import prune_missing_games, register_manual_game, scan_conf
 from backend.steamcmd import SteamCMDManager
 from backend.storage import PROJECT_ROOT, store
 from backend.webview_bridge import WebViewController, build_userscript_js
-from backend.workshop_api import browse_workshop_catalog, resolve_workshop_item
+from backend.workshop_api import browse_workshop_catalog, resolve_workshop_item, search_steam_games
 
 FRONTEND_DIR = PROJECT_ROOT / "frontend"
 
@@ -94,6 +95,9 @@ async def allow_private_network_middleware(request: Request, call_next):
 
     response = await call_next(request)
     response.headers["Access-Control-Allow-Private-Network"] = "true"
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
     return response
 
 
@@ -204,6 +208,21 @@ async def api_register_manual_game(req: ManualGameRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.get("/api/games/search")
+async def api_search_games(q: str = Query("", description="Steam game title query")):
+    try:
+        items = await search_steam_games(q)
+        return {"ok": True, "items": items}
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Steam store search failed: {exc}") from exc
+
+
+@app.post("/api/system/pick-folder")
+async def api_pick_folder():
+    chosen = await asyncio.to_thread(webview_ctrl.pick_folder, "Select Game Folder")
+    return {"ok": True, "path": chosen or ""}
+
+
 @app.delete("/api/games/{app_id}")
 async def api_remove_game(app_id: str):
     if app_id not in store.manifest.games:
@@ -269,6 +288,37 @@ async def api_subscribe_workshop(req: SubscribeRequest, background_tasks: Backgr
                 detail="Unable to determine consumer_app_id for this item; pass app_id explicitly.",
             )
 
+        if details.get("is_collection") and details.get("children_ids"):
+            if req.background:
+                background_tasks.add_task(
+                    steamcmd.subscribe_collection,
+                    details,
+                    resolved_app,
+                    deployer,
+                )
+                return {
+                    "ok": True,
+                    "queued": True,
+                    "is_collection": True,
+                    "item_count": len(details["children_ids"]),
+                    "workshop_id": details["publishedfileid"],
+                    "app_id": resolved_app,
+                    "title": details["title"],
+                }
+
+            items = await steamcmd.subscribe_collection(
+                details,
+                resolved_app,
+                deployer=deployer,
+            )
+            return {
+                "ok": True,
+                "queued": False,
+                "is_collection": True,
+                "item_count": len(items),
+                "games": store.build_frontend_games_payload(),
+            }
+
         if req.background:
             background_tasks.add_task(
                 steamcmd.subscribe_and_download,
@@ -279,6 +329,7 @@ async def api_subscribe_workshop(req: SubscribeRequest, background_tasks: Backgr
             return {
                 "ok": True,
                 "queued": True,
+                "is_collection": False,
                 "workshop_id": details["publishedfileid"],
                 "app_id": resolved_app,
                 "title": details["title"],
@@ -292,11 +343,30 @@ async def api_subscribe_workshop(req: SubscribeRequest, background_tasks: Backgr
         return {
             "ok": True,
             "queued": False,
+            "is_collection": False,
             "item": item.model_dump(),
             "games": store.build_frontend_games_payload(),
         }
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/workshop/{workshop_id}/toggle")
+async def api_toggle_workshop_item(workshop_id: str, req: ToggleModRequest):
+    item = await steamcmd.toggle_item_enabled(
+        workshop_id=workshop_id,
+        enabled=req.enabled,
+        app_id=req.app_id,
+        deployer=deployer,
+    )
+    if item is None:
+        raise HTTPException(status_code=404, detail=f"Workshop item {workshop_id} is not subscribed.")
+    return {
+        "ok": True,
+        "workshop_id": item.publishedfileid,
+        "enabled": item.enabled,
+        "games": store.build_frontend_games_payload(),
+    }
 
 
 @app.post("/api/workshop/check-updates")

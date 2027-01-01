@@ -78,6 +78,8 @@ class SubscribedItem(BaseModel):
     time_updated: int = 0
     remote_time_updated: int = 0
     status: ModStatus = "uptodate"
+    enabled: bool = True
+    error_message: str = ""
     local_cache_path: str = ""
     deployed_target_path: str = ""
 
@@ -126,6 +128,11 @@ class SubscribeRequest(BaseModel):
     workshop_id: str
     app_id: Optional[str] = None
     background: bool = True
+
+
+class ToggleModRequest(BaseModel):
+    enabled: bool
+    app_id: Optional[str] = None
 
 
 class CheckUpdatesRequest(BaseModel):

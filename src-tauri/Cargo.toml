@@ -1,0 +1,42 @@
+[package]
+name = "localworkshop"
+version = "2.0.0"
+description = "Cross-platform local Steam Workshop & SteamCMD mod manager"
+authors = ["Props-coding"]
+license = "MIT"
+edition = "2021"
+
+[lib]
+name = "localworkshop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+regex = "1"
+walkdir = "2"
+dirs = "6"
+zip = "2"
+flate2 = "1"
+tar = "0.4"
+lzma-rs = "0.3"
+rfd = "0.15"
+chrono = "0.4"
+url = "2"
+rust-embed = "8"
+mime_guess = "2"
+anyhow = "1"
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
+panic = "abort"

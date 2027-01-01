@@ -94,14 +94,15 @@ def main() -> None:
         print("Error: LocalWorkshop backend server failed to start in time.", file=sys.stderr)
         sys.exit(1)
 
-    webview.create_window(
+    main_window = webview.create_window(
         title="LocalWorkshop — Local Mod & SteamCMD Manager",
-        url=base_url,
+        url=f"{base_url}/?t={int(time.time())}",
         width=1340,
         height=860,
         min_size=(960, 640),
         background_color="#0b0e14",
     )
+    webview_ctrl.attach_main_window(main_window)
 
     gui_backend = "edgechromium" if os.name == "nt" else None
     try:

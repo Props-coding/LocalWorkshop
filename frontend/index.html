@@ -4,19 +4,17 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>LocalWorkshop — Local Mod &amp; SteamCMD Manager</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet" />
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <link rel="icon" type="image/png" href="/static/icon.png?v=1.4" />
+  <script src="/static/vendor/tailwindcss.js"></script>
+  <script src="/static/vendor/lucide.min.js"></script>
   <script>
     tailwind.config = {
       darkMode: 'class',
       theme: {
         extend: {
           fontFamily: {
-            sans: ['Inter', 'system-ui', 'sans-serif'],
-            mono: ['JetBrains Mono', 'monospace'],
+            sans: ['Inter', 'Segoe UI', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['JetBrains Mono', 'Cascadia Code', 'ui-monospace', 'SFMono-Regular', 'monospace'],
           },
           colors: {
             base: '#0b0e14',
@@ -30,81 +28,68 @@
       }
     };
   </script>
-  <link rel="stylesheet" href="/static/css/styles.css" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=1.4" />
 </head>
 <body class="bg-base text-slate-200 font-sans antialiased selection:bg-sky-400/20 selection:text-sky-300 h-screen overflow-hidden flex flex-col">
 
   <!-- TOP WINDOW BAR -->
-  <header class="h-11 bg-panel border-b border-stroke px-4 flex items-center justify-between shrink-0 select-none">
-    <div class="flex items-center gap-3">
-      <div class="flex items-center gap-2">
-        <div class="w-6 h-6 rounded-md bg-sky-400/15 border border-sky-400/30 flex items-center justify-center text-sky-400">
-          <i data-lucide="layers" class="w-3.5 h-3.5"></i>
-        </div>
-        <span class="font-semibold text-sm tracking-tight text-slate-100">LocalWorkshop</span>
-        <span id="daemon-version-badge" class="text-[11px] font-mono px-2 py-0.5 rounded bg-card text-sky-300 border border-stroke">v1.0.0 Local Daemon</span>
-      </div>
+  <header id="app-header" class="h-11 bg-panel border-b border-stroke px-4 flex items-center justify-between shrink-0 select-none">
+    <div class="flex items-center gap-2.5">
+      <img src="/static/icon.png?v=1.2" alt="LocalWorkshop" class="w-6 h-6 rounded-md shrink-0" />
+      <span class="font-semibold text-sm tracking-tight text-slate-100">LocalWorkshop</span>
+      <span id="daemon-version-badge" class="text-xs font-mono tabular-nums text-slate-400"></span>
     </div>
 
     <div class="flex items-center gap-2">
+      <div id="download-queue-pill" class="hidden items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-sky-400/15 text-sky-300 border border-sky-400/30">
+        <i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i>
+        <span id="download-queue-text" class="tabular-nums">Downloading...</span>
+      </div>
+      <button id="btn-check-all-games" title="Check all games for mod updates" class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-card hover:bg-hover text-slate-200 border border-stroke transition">
+        <i data-lucide="refresh-cw" id="check-all-games-icon" class="w-3.5 h-3.5 text-sky-400"></i>
+        <span class="hidden md:inline">Check All</span>
+      </button>
       <button id="btn-open-settings" class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-card hover:bg-hover text-slate-200 border border-stroke transition">
         <i data-lucide="settings" class="w-3.5 h-3.5 text-slate-300"></i>
         <span class="hidden sm:inline">Settings</span>
       </button>
-      <button id="btn-open-manifest" class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-card hover:bg-hover text-slate-200 border border-stroke transition">
-        <i data-lucide="file-json" class="w-3.5 h-3.5 text-sky-400"></i>
-        <span>Manifest JSON</span>
-      </button>
       <button id="btn-toggle-console" class="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-card hover:bg-hover text-slate-200 border border-stroke transition">
-        <i data-lucide="terminal" class="w-3.5 h-3.5 text-emerald-400"></i>
-        <span class="hidden sm:inline">Activity Console</span>
-        <span id="console-count-badge" class="font-mono text-[10px] px-1.5 py-0.2 rounded bg-sky-400/15 text-sky-300">0</span>
+        <i data-lucide="terminal" class="w-3.5 h-3.5 text-slate-400"></i>
+        <span class="hidden sm:inline">Logs</span>
+        <span id="console-count-badge" class="font-mono tabular-nums text-[11px] px-1.5 py-0.2 rounded bg-base text-slate-300">0</span>
       </button>
     </div>
   </header>
 
   <!-- MAIN DESKTOP LAYOUT -->
-  <div class="flex-1 flex overflow-hidden">
+  <div id="app-body" class="flex-1 flex overflow-hidden">
 
     <!-- LEFT SIDEBAR (260px) -->
     <aside class="w-[260px] bg-panel border-r border-stroke flex flex-col shrink-0">
-      <!-- Scan Drives Action -->
-      <div class="p-3.5 border-b border-stroke space-y-3">
-        <button id="btn-scan-drives" class="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-lg bg-sky-400/15 hover:bg-sky-400/25 text-sky-300 border border-sky-400/30 text-xs font-semibold transition">
-          <i data-lucide="radar" id="scan-icon" class="w-3.5 h-3.5"></i>
-          <span id="scan-btn-label">Scan Drives</span>
-        </button>
-        <div class="flex items-center justify-between pt-0.5">
-          <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Detected Games</span>
-          <span id="sidebar-game-count" class="text-[11px] font-mono text-slate-500">0</span>
+      <!-- Sidebar Library Header -->
+      <div class="px-3.5 py-3 border-b border-stroke flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Games</span>
+          <span id="sidebar-game-count" class="text-xs font-mono tabular-nums text-slate-400">0</span>
         </div>
+        <button id="btn-scan-drives" title="Scan configured game folders" class="flex items-center gap-1.5 py-1 px-2.5 rounded-md bg-card hover:bg-hover text-slate-200 hover:text-sky-300 border border-stroke text-xs font-medium transition">
+          <i data-lucide="radar" id="scan-icon" class="w-3.5 h-3.5"></i>
+          <span id="scan-btn-label">Scan</span>
+        </button>
       </div>
 
       <!-- Detected Games List -->
       <div id="sidebar-game-list" class="flex-1 overflow-y-auto p-2.5 space-y-1.5"></div>
 
-      <!-- Register Custom Path + Daemon Status Card -->
-      <div class="p-3 border-t border-stroke bg-base/50 space-y-2.5">
-        <button id="btn-open-custom-modal" class="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg bg-card hover:bg-hover text-slate-200 border border-stroke text-xs font-medium transition">
+      <!-- Add Game + Compact Status Footer -->
+      <div class="p-3 border-t border-stroke bg-base/40 space-y-2">
+        <button id="btn-open-custom-modal" class="w-full flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg bg-card hover:bg-hover text-slate-200 border border-stroke text-xs font-medium transition">
           <i data-lucide="plus" class="w-3.5 h-3.5 text-sky-400"></i>
-          <span>Register Custom Path</span>
+          <span>Add Game</span>
         </button>
-
-        <div class="bg-card border border-stroke rounded-lg p-2.5 space-y-1.5 text-[11px] font-mono">
-          <div class="flex items-center justify-between">
-            <span class="text-slate-400">SteamCMD:</span>
-            <span id="status-steamcmd" class="text-emerald-400 flex items-center gap-1.5">
-              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-              Checking...
-            </span>
-          </div>
-          <div class="flex items-center justify-between">
-            <span class="text-slate-400">Web API:</span>
-            <span id="status-webapi" class="text-emerald-400 flex items-center gap-1.5">
-              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-              Online
-            </span>
-          </div>
+        <div class="flex items-center justify-between px-1 text-xs text-slate-400">
+          <span>SteamCMD</span>
+          <span id="status-steamcmd" class="text-slate-300 flex items-center gap-1.5">Checking...</span>
         </div>
       </div>
     </aside>
@@ -114,30 +99,29 @@
 
       <!-- EMPTY ONBOARDING STATE (SHOWN WHEN NO GAMES ARE TRACKED YET) -->
       <div id="workspace-no-game" class="hidden flex-1 flex items-center justify-center p-8 overflow-y-auto">
-        <div class="max-w-lg w-full bg-panel border border-stroke rounded-2xl p-8 text-center space-y-5 shadow-xl">
-          <div class="w-12 h-12 rounded-xl bg-sky-400/15 border border-sky-400/30 text-sky-400 flex items-center justify-center mx-auto">
-            <i data-lucide="layers" class="w-6 h-6"></i>
+        <div class="max-w-md w-full bg-panel border border-stroke rounded-2xl p-8 text-center space-y-5 shadow-xl">
+          <div class="w-11 h-11 rounded-xl bg-sky-400/15 border border-sky-400/30 text-sky-400 flex items-center justify-center mx-auto">
+            <i data-lucide="gamepad-2" class="w-5 h-5"></i>
           </div>
           <div class="space-y-1.5">
-            <h2 class="text-base font-semibold text-slate-100">Welcome to LocalWorkshop</h2>
-            <p class="text-xs text-slate-400 leading-relaxed">
-              Scan your configured game root folders for <code class="font-mono text-sky-300">steam_appid.txt</code> or <code class="font-mono text-sky-300">.ini</code> AppID markers, or register any GOG, Epic, or standalone non-Steam game folder manually to start managing Steam Workshop mods.
+            <h2 class="text-base font-semibold text-slate-100">Add your first game</h2>
+            <p class="text-xs text-slate-300 leading-relaxed">
+              Scan your game library automatically or pick any non-Steam game folder to browse, download, and manage Steam Workshop mods locally.
             </p>
           </div>
           <div class="flex flex-wrap items-center justify-center gap-2.5 pt-1">
             <button id="btn-empty-scan" class="px-4 py-2 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 font-semibold text-xs flex items-center gap-2 transition">
               <i data-lucide="radar" class="w-3.5 h-3.5"></i>
-              <span>Scan Configured Folders</span>
+              <span>Scan for Games</span>
             </button>
             <button id="btn-empty-custom" class="px-4 py-2 rounded-lg bg-card hover:bg-hover text-slate-200 border border-stroke text-xs font-medium flex items-center gap-2 transition">
-              <i data-lucide="plus" class="w-3.5 h-3.5 text-sky-400"></i>
-              <span>Register Custom Path</span>
-            </button>
-            <button id="btn-empty-settings" class="px-3.5 py-2 rounded-lg bg-card hover:bg-hover text-slate-300 border border-stroke text-xs font-medium flex items-center gap-1.5 transition">
-              <i data-lucide="settings" class="w-3.5 h-3.5"></i>
-              <span>Configure Scan Roots</span>
+              <i data-lucide="folder-plus" class="w-3.5 h-3.5 text-sky-400"></i>
+              <span>Add Game Folder</span>
             </button>
           </div>
+          <button id="btn-empty-settings" class="text-xs text-slate-400 hover:text-sky-300 transition underline underline-offset-2">
+            Configure scan folders
+          </button>
         </div>
       </div>
 
@@ -145,49 +129,49 @@
       <div id="workspace-has-game" class="flex-1 flex flex-col min-w-0 overflow-hidden">
 
         <!-- MAIN WORKSPACE HEADER -->
-        <div class="bg-panel/80 border-b border-stroke px-6 pt-5 pb-0 shrink-0">
-          <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-4">
+        <div class="relative bg-panel/80 border-b border-stroke px-6 pt-5 pb-0 shrink-0 overflow-hidden">
+          <div id="header-banner-bg" class="pointer-events-none absolute inset-0 bg-cover bg-center opacity-15 transition-opacity"></div>
+          <div class="pointer-events-none absolute inset-0 bg-gradient-to-r from-panel via-panel/90 to-panel/75"></div>
+
+          <div class="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-4">
             <div class="min-w-0 space-y-1.5">
               <div class="flex items-center gap-2.5 flex-wrap">
                 <h1 id="header-title" class="text-lg font-semibold text-slate-100 tracking-tight">—</h1>
-                <span id="header-appid" class="font-mono text-xs px-2 py-0.5 rounded bg-card text-sky-300 border border-stroke">AppID: —</span>
-                <span id="header-mode-pill" class="text-xs px-2.5 py-0.5 rounded-full bg-sky-400/10 text-sky-300 border border-sky-400/25 font-medium">Mode: Direct Copy</span>
+                <span id="header-appid" class="font-mono text-xs px-2 py-0.5 rounded bg-card/90 text-sky-300 border border-stroke">AppID: —</span>
+                <span id="header-mode-pill" class="text-xs px-2.5 py-0.5 rounded-full bg-sky-400/10 text-sky-300 border border-sky-400/25 font-medium">Direct Copy</span>
               </div>
               <div class="flex items-center gap-2 text-xs font-mono text-slate-400 truncate">
-                <i data-lucide="folder-check" class="w-3.5 h-3.5 text-emerald-400 shrink-0"></i>
+                <i data-lucide="folder" class="w-3.5 h-3.5 text-slate-400 shrink-0"></i>
                 <span id="header-detect-path" class="truncate">—</span>
               </div>
             </div>
 
-            <div class="flex items-center gap-2.5 shrink-0">
-              <button id="btn-remove-game" title="Untrack Game" class="flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-card hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-stroke hover:border-rose-400/35 text-xs font-medium transition">
+            <div class="flex items-center gap-2 shrink-0">
+              <button id="btn-remove-game" aria-label="Stop managing this game" title="Stop managing this game (installed mods stay where they are)" class="flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-card/90 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 border border-stroke hover:border-rose-400/35 text-xs font-medium transition">
                 <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-                <span class="hidden xl:inline">Untrack</span>
               </button>
-              <button id="btn-check-updates" class="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-card hover:bg-hover text-slate-200 border border-stroke text-xs font-medium transition">
+              <button id="btn-check-updates" aria-label="Check this game for mod updates" title="Check this game for mod updates" class="flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-card/90 hover:bg-hover text-slate-200 border border-stroke text-xs font-medium transition">
                 <i data-lucide="refresh-cw" id="check-updates-icon" class="w-3.5 h-3.5 text-sky-400"></i>
-                <span>Check Updates</span>
               </button>
               <button id="btn-update-all" class="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 font-semibold text-xs transition disabled:opacity-40 disabled:cursor-not-allowed">
                 <i data-lucide="download" class="w-3.5 h-3.5"></i>
-                <span id="update-all-label">Check &amp; Update All</span>
+                <span id="update-all-label">Check for Updates</span>
               </button>
             </div>
           </div>
 
           <!-- PRIMARY NAVIGATION TABS -->
-          <nav class="flex items-center gap-1 -mb-px" aria-label="Workspace Tabs">
-            <button data-tab="installed" class="workspace-tab px-4 py-2.5 text-xs font-medium border-b-2 border-sky-400 text-sky-300 flex items-center gap-2 transition">
+          <nav class="relative z-10 flex items-center gap-1 -mb-px" role="tablist" aria-label="Game sections">
+            <button data-tab="installed" role="tab" id="tab-installed" aria-controls="panel-installed" aria-selected="true" class="workspace-tab px-4 py-2.5 text-xs font-medium border-b-2 border-sky-400 text-sky-300 flex items-center gap-2 transition">
               <i data-lucide="package" class="w-3.5 h-3.5"></i>
               <span>Installed Mods</span>
-              <span id="tab-installed-badge" class="font-mono text-[10px] px-1.5 py-0.2 rounded-full bg-sky-400/15 text-sky-300">0</span>
+              <span id="tab-installed-badge" class="font-mono tabular-nums text-[11px] px-1.5 py-0.2 rounded-full bg-sky-400/15 text-sky-300">0</span>
             </button>
-            <button data-tab="browse" class="workspace-tab px-4 py-2.5 text-xs font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center gap-2 transition">
+            <button data-tab="browse" role="tab" id="tab-browse" aria-controls="panel-browse" aria-selected="false" class="workspace-tab px-4 py-2.5 text-xs font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center gap-2 transition">
               <i data-lucide="compass" class="w-3.5 h-3.5"></i>
               <span>Browse Workshop</span>
-              <span id="tab-browse-badge" class="font-mono text-[10px] px-1.5 py-0.2 rounded bg-emerald-400/15 text-emerald-300 border border-emerald-400/25">Live API</span>
             </button>
-            <button data-tab="rules" class="workspace-tab px-4 py-2.5 text-xs font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center gap-2 transition">
+            <button data-tab="rules" role="tab" id="tab-rules" aria-controls="panel-rules" aria-selected="false" class="workspace-tab px-4 py-2.5 text-xs font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center gap-2 transition">
               <i data-lucide="sliders" class="w-3.5 h-3.5"></i>
               <span>Deployment Rules</span>
             </button>
@@ -198,16 +182,16 @@
         <main class="flex-1 overflow-y-auto p-6">
 
           <!-- TAB 1: INSTALLED MODS -->
-          <section id="panel-installed" class="space-y-4">
+          <section id="panel-installed" role="tabpanel" aria-labelledby="tab-installed" class="space-y-4">
             <!-- Quick-Add Bar -->
             <div class="bg-panel border border-stroke rounded-xl p-3.5 flex flex-col sm:flex-row gap-2.5">
               <div class="relative flex-1">
                 <i data-lucide="link" class="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2"></i>
-                <input id="quick-add-input" type="text" placeholder="Paste Steam Workshop URL or ID (e.g. https://steamcommunity.com/sharedfiles/filedetails/?id=2169435993)..." class="w-full bg-base border border-stroke rounded-lg pl-8 pr-3 py-2 text-xs font-mono text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-400" />
+                <input id="quick-add-input" type="text" aria-label="Workshop link or ID" placeholder="Paste Steam Workshop mod or collection URL / ID..." class="w-full bg-base border border-stroke rounded-lg pl-8 pr-3 py-2 text-xs font-mono text-slate-200 placeholder-slate-400 focus:outline-none focus:border-sky-400" />
               </div>
               <button id="btn-quick-fetch" class="px-4 py-2 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 font-semibold text-xs flex items-center justify-center gap-2 transition shrink-0">
                 <i data-lucide="download-cloud" class="w-3.5 h-3.5"></i>
-                <span>Fetch &amp; Subscribe</span>
+                <span>Download</span>
               </button>
             </div>
 
@@ -217,22 +201,24 @@
                 <button data-mod-filter="all" class="mod-filter-btn px-2.5 py-1 rounded-md text-xs font-medium bg-card text-slate-100">All</button>
                 <button data-mod-filter="uptodate" class="mod-filter-btn px-2.5 py-1 rounded-md text-xs font-medium text-slate-400 hover:text-slate-200">Up to Date</button>
                 <button data-mod-filter="outdated" class="mod-filter-btn px-2.5 py-1 rounded-md text-xs font-medium text-slate-400 hover:text-slate-200">Update Available</button>
+                <button data-mod-filter="disabled" class="mod-filter-btn px-2.5 py-1 rounded-md text-xs font-medium text-slate-400 hover:text-slate-200">Disabled</button>
               </div>
               <div class="relative w-full sm:w-64">
                 <i data-lucide="search" class="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2"></i>
-                <input id="installed-search-input" type="text" placeholder="Filter installed mods..." class="w-full bg-panel border border-stroke rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-400" />
+                <input id="installed-search-input" type="text" aria-label="Filter installed mods" placeholder="Filter installed mods..." class="w-full bg-panel border border-stroke rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-200 placeholder-slate-400 focus:outline-none focus:border-sky-400" />
               </div>
             </div>
 
             <!-- Installed Mods Table -->
             <div class="bg-panel border border-stroke rounded-xl overflow-hidden">
-              <div class="overflow-x-auto">
+              <div class="overflow-x-auto max-h-[calc(100vh-310px)] overflow-y-auto">
                 <table class="w-full text-left border-collapse">
-                  <thead>
-                    <tr class="border-b border-stroke text-[11px] font-semibold uppercase tracking-wider text-slate-400 bg-base/60">
-                      <th class="py-3 pl-4 pr-3">Mod Title</th>
-                      <th class="py-3 px-3">Workshop ID</th>
-                      <th class="py-3 px-3 hidden lg:table-cell">Local Timestamp vs Steam Timestamp</th>
+                  <thead class="sticky top-0 z-10 bg-base/95 backdrop-blur-sm">
+                    <tr class="border-b border-stroke text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      <th class="py-3 pl-4 pr-2 w-14">Active</th>
+                      <th class="py-3 px-3">Mod Title</th>
+                      <th class="py-3 px-3 whitespace-nowrap">Workshop ID</th>
+                      <th class="py-3 px-3 hidden lg:table-cell whitespace-nowrap">Local vs Steam</th>
                       <th class="py-3 px-3">Status</th>
                       <th class="py-3 pl-3 pr-4 text-right">Actions</th>
                     </tr>
@@ -247,115 +233,102 @@
           </section>
 
           <!-- TAB 2: BROWSE WORKSHOP -->
-          <section id="panel-browse" class="hidden space-y-5">
-            <!-- Mode Switcher Sub-Bar -->
-            <div class="bg-panel border border-stroke rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div>
-                <h2 class="text-sm font-semibold text-slate-100">Steam Workshop Discovery</h2>
-                <p class="text-xs text-slate-400 mt-0.5">Subscribe directly to items for <span id="browse-game-label" class="text-sky-300 font-medium">—</span> via anonymous SteamCMD.</p>
+          <section id="panel-browse" role="tabpanel" aria-labelledby="tab-browse" class="hidden space-y-5">
+            <!-- Primary Live Steam Workshop Launcher -->
+            <div class="bg-panel border border-stroke rounded-xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div class="space-y-1">
+                <h2 class="text-sm font-semibold text-slate-100">Browse <span id="browse-game-label" class="text-sky-300">—</span> on Steam Workshop</h2>
+                <p class="text-xs text-slate-400">Open the real Steam Workshop with LocalWorkshop's 1-click Subscribe bridge injected — supports full search, categories, and collections with no API key required.</p>
               </div>
-
-              <div class="flex items-center gap-1 bg-base p-1 rounded-lg border border-stroke w-fit">
-                <button id="btn-browse-mode-native" class="px-3 py-1.5 rounded-md text-xs font-medium bg-card text-sky-300 border border-sky-400/30 flex items-center gap-1.5 transition">
-                  <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
-                  <span>Native API Grid</span>
-                </button>
-                <button id="btn-browse-mode-webview" class="px-3 py-1.5 rounded-md text-xs font-medium text-slate-400 hover:text-slate-200 flex items-center gap-1.5 transition">
+              <div class="flex items-center gap-2 shrink-0">
+                <button id="btn-launch-live-webview" type="button" class="px-4 py-2 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 font-semibold text-xs flex items-center gap-2 transition">
                   <i data-lucide="globe" class="w-3.5 h-3.5"></i>
-                  <span>WebView + Userscript Overlay</span>
+                  <span>Open Steam Workshop</span>
                 </button>
               </div>
             </div>
 
-            <!-- MODE A: NATIVE API GRID -->
+            <!-- In-App Catalog Controls (Full search + Steam facets with API key, or keyless starter picks) -->
             <div id="browse-native-wrapper" class="space-y-4">
-              <!-- Optional API Key Notice Banner -->
-              <div id="browse-apikey-banner" class="hidden bg-card/70 border border-stroke rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div id="browse-apikey-banner" class="hidden bg-card/60 border border-stroke rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span class="text-slate-300">
-                  Showing live keyless <code class="font-mono text-sky-300">GetPublishedFileDetails</code> items. Add an optional Steam Web API key in Settings to unlock full <code class="font-mono text-sky-300">QueryFiles/v1</code> text search, or use <b>WebView + Userscript Overlay</b>.
+                  Showing popular starter mods below. Use <b>Open Steam Workshop</b> above for full browsing, or add an optional Steam Web API key in Settings for native in-app search &amp; category filters.
                 </span>
-                <button id="btn-banner-settings" type="button" class="px-2.5 py-1 rounded-md bg-sky-400/15 hover:bg-sky-400/25 text-sky-300 border border-sky-400/30 text-[11px] font-medium shrink-0">
-                  Set Steam API Key
+                <button id="btn-banner-settings" type="button" class="px-2.5 py-1 rounded-md bg-card hover:bg-hover text-sky-300 border border-stroke text-xs font-medium shrink-0 transition">
+                  API Key Settings
                 </button>
               </div>
 
-              <!-- Search, Sort, and Category Tags -->
-              <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                <div class="flex flex-wrap items-center gap-2 flex-1">
+              <!-- Search & Sort Bar -->
+              <div id="browse-controls-bar" class="flex flex-wrap items-center justify-between gap-2.5">
+                <div class="flex flex-wrap items-center gap-2.5 flex-1">
                   <div class="relative flex-1 min-w-[210px] max-w-sm">
-                    <i data-lucide="search" class="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2"></i>
-                    <input id="browse-search-input" type="text" placeholder="Search Workshop items or paste ID..." class="w-full bg-panel border border-stroke rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-400" />
+                    <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+                    <input id="browse-search-input" type="text" aria-label="Search Workshop items" placeholder="Search Workshop items or paste ID..." class="w-full bg-panel border border-stroke rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-200 placeholder-slate-400 focus:border-sky-400" />
                   </div>
-                  <select id="browse-sort-select" class="bg-panel border border-stroke rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-sky-400">
+                  <select id="browse-sort-select" aria-label="Sort Workshop items" class="bg-panel border border-stroke rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:border-sky-400">
                     <option value="popular">Most Popular</option>
                     <option value="recent">Most Recent</option>
                     <option value="rated">Top Rated</option>
                   </select>
                 </div>
-
-                <!-- Tag Pills -->
-                <div id="browse-tags-container" class="flex items-center gap-1.5 flex-wrap"></div>
+                <div id="browse-total-label" class="text-xs font-mono tabular-nums text-slate-400"></div>
               </div>
 
-              <!-- 3-Column Mod Cards Grid -->
-              <div id="browse-cards-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"></div>
-            </div>
+              <!-- Active Include/Exclude Filter Chips -->
+              <div id="browse-active-filters" class="hidden flex flex-wrap items-center gap-1.5"></div>
 
-            <!-- MODE B: WEBVIEW + USERSCRIPT OVERLAY -->
-            <div id="browse-webview-wrapper" class="hidden bg-panel border border-stroke rounded-xl overflow-hidden shadow-xl">
-              <!-- Chromium WebView2 Toolbar -->
-              <div class="bg-base border-b border-stroke px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-                <div class="flex-1 min-w-[240px] bg-panel border border-stroke rounded-md px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] font-mono">
-                  <input id="webview-url-input" type="text" class="bg-transparent text-slate-200 w-full focus:outline-none" value="https://steamcommunity.com/app/108600/workshop/" />
-                  <span class="px-1.5 py-0.2 rounded bg-sky-400/15 text-sky-300 text-[10px] shrink-0">Userscript Bridge</span>
+              <!-- Facet Sidebar + 3-Column Mod Cards Grid -->
+              <div class="flex flex-col xl:flex-row gap-4 items-start">
+                <aside id="browse-facet-sidebar" class="hidden w-full xl:w-56 shrink-0 bg-panel border border-stroke rounded-xl p-3.5 space-y-4 max-h-[calc(100vh-340px)] overflow-y-auto"></aside>
+                <div class="flex-1 min-w-0 space-y-4 w-full">
+                  <div id="browse-cards-grid" class="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4"></div>
+                  <!-- Pagination Bar -->
+                  <div id="browse-pagination" class="hidden flex items-center justify-between bg-panel border border-stroke rounded-xl px-4 py-2.5 text-xs">
+                    <button id="btn-browse-prev" type="button" class="px-3 py-1.5 rounded-lg bg-card hover:bg-hover text-slate-200 border border-stroke disabled:opacity-40 transition">Previous</button>
+                    <span id="browse-page-label" class="font-mono tabular-nums text-slate-300">Page 1 of 1</span>
+                    <button id="btn-browse-next" type="button" class="px-3 py-1.5 rounded-lg bg-card hover:bg-hover text-slate-200 border border-stroke disabled:opacity-40 transition">Next</button>
+                  </div>
                 </div>
-                <select id="webview-item-selector" class="bg-card border border-stroke rounded-md px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none max-w-[220px]"></select>
-                <button id="btn-launch-live-webview" type="button" class="px-3.5 py-1.5 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 font-semibold text-xs flex items-center gap-1.5 transition shrink-0">
-                  <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
-                  <span>Open Live Steam Workshop Window</span>
-                </button>
               </div>
-
-              <!-- Injected Floating LocalWorkshop Hook Bar -->
-              <div class="bg-sky-950/60 border-b border-sky-400/30 px-4 py-2 flex items-center justify-between text-xs">
-                <div class="flex items-center gap-2 text-sky-300 font-medium">
-                  <span class="w-2 h-2 rounded-full bg-sky-400 animate-pulse"></span>
-                  <span>LocalWorkshop Hook Active — Intercepting Steam <code class="font-mono">SubscribeItem()</code> &amp; <code class="font-mono">SubscribeCollection()</code> to <code id="webview-api-endpoint" class="font-mono">127.0.0.1:48920</code></span>
-                </div>
-                <span id="webview-hook-status" class="font-mono text-[11px] text-slate-300">Ready</span>
-              </div>
-
-              <!-- Interactive Preview & Bridge Launcher -->
-              <div id="webview-steam-canvas" class="bg-[#1b2838] text-[#c6d4df] p-6"></div>
             </div>
           </section>
 
           <!-- TAB 3: DEPLOYMENT RULES -->
-          <section id="panel-rules" class="hidden max-w-3xl space-y-5">
+          <section id="panel-rules" role="tabpanel" aria-labelledby="tab-rules" class="hidden max-w-3xl space-y-5">
             <div class="bg-panel border border-stroke rounded-xl p-6 space-y-5">
               <div class="border-b border-stroke pb-4">
                 <h2 class="text-base font-semibold text-slate-100">Per-Game Deployment Engine</h2>
                 <p class="text-xs text-slate-400 mt-1">Configure how downloaded Workshop payloads in <code id="rules-cache-dir" class="font-mono text-sky-300">./cache</code> are deployed into <span id="rules-game-title" class="text-slate-200 font-medium">—</span>.</p>
               </div>
 
-              <!-- 3 Strategy Cards -->
-              <div class="grid grid-cols-1 md:grid-cols-3 gap-3" id="rule-strategy-cards">
+              <!-- 4 Strategy Cards -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3" id="rule-strategy-cards">
                 <button type="button" data-rule-mode="direct_copy" class="rule-card text-left p-4 rounded-xl border border-sky-400 bg-card transition space-y-1.5">
                   <div class="flex items-center justify-between">
                     <span class="text-xs font-semibold text-sky-300">direct_copy</span>
                     <i data-lucide="folder-input" class="w-4 h-4 text-sky-400"></i>
                   </div>
                   <div class="text-xs font-semibold text-slate-100">Direct Folder Copy</div>
-                  <p class="text-[11px] text-slate-400 leading-relaxed">Copies/replaces downloaded mod folders into the configured target directory (e.g. <code class="font-mono">&lt;GameDir&gt;/Mods</code>).</p>
+                  <p class="text-xs text-slate-400 leading-relaxed">Copies each mod into its own subfolder inside the target directory (e.g. RimWorld, Zomboid).</p>
+                </button>
+
+                <button type="button" data-rule-mode="flat_copy" class="rule-card text-left p-4 rounded-xl border border-stroke bg-base/60 hover:bg-card transition space-y-1.5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs font-semibold text-slate-400">flat_copy</span>
+                    <i data-lucide="file-output" class="w-4 h-4 text-slate-400"></i>
+                  </div>
+                  <div class="text-xs font-semibold text-slate-100">Flat File Copy (.vpk)</div>
+                  <p class="text-xs text-slate-400 leading-relaxed">Copies mod files directly into the target addons folder without nested subfolders (e.g. Left 4 Dead 2).</p>
                 </button>
 
                 <button type="button" data-rule-mode="symlink" class="rule-card text-left p-4 rounded-xl border border-stroke bg-base/60 hover:bg-card transition space-y-1.5">
                   <div class="flex items-center justify-between">
                     <span class="text-xs font-semibold text-slate-400">symlink</span>
-                    <i data-lucide="cpu" class="w-4 h-4 text-slate-400"></i>
+                    <i data-lucide="link-2" class="w-4 h-4 text-slate-400"></i>
                   </div>
                   <div class="text-xs font-semibold text-slate-100">Directory Symlink / Junction</div>
-                  <p class="text-[11px] text-slate-400 leading-relaxed">Creates a zero-copy symlink or NTFS junction from the local Workshop cache to the target mods directory.</p>
+                  <p class="text-xs text-slate-400 leading-relaxed">Creates a zero-copy symlink or NTFS junction from local cache to the target mods directory.</p>
                 </button>
 
                 <button type="button" data-rule-mode="gma_extract" class="rule-card text-left p-4 rounded-xl border border-stroke bg-base/60 hover:bg-card transition space-y-1.5">
@@ -364,25 +337,22 @@
                     <i data-lucide="archive" class="w-4 h-4 text-slate-400"></i>
                   </div>
                   <div class="text-xs font-semibold text-slate-100">GMA Archive Extract</div>
-                  <p class="text-[11px] text-slate-400 leading-relaxed">Extracts <code class="font-mono">.gma</code> archives via <code class="font-mono">gmad.exe</code> or LocalWorkshop's pure-Python GMA parser into addons.</p>
+                  <p class="text-xs text-slate-400 leading-relaxed">Extracts <code class="font-mono">.gma</code> archives via <code class="font-mono">gmad</code> or the built-in Rust GMA parser into addons (Garry's Mod).</p>
                 </button>
               </div>
 
-              <!-- Target Path Input -->
-              <div>
-                <label class="block text-xs font-medium text-slate-300 mb-1.5">Target Deployment Path</label>
-                <input id="rule-target-path-input" type="text" class="w-full bg-base border border-stroke rounded-lg px-3.5 py-2 text-xs font-mono text-slate-200 focus:outline-none focus:border-sky-400" />
-              </div>
-
-              <!-- Auto-Update Toggle -->
-              <div class="flex items-center justify-between bg-base border border-stroke rounded-lg p-3.5">
-                <div>
-                  <div class="text-xs font-medium text-slate-200">Auto-update on launch</div>
-                  <div class="text-[11px] text-slate-400">Run headless <code class="font-mono">GetPublishedFileDetails</code> check before game executable starts.</div>
+              <!-- Target Path Input + Browse + Path Status -->
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <label for="rule-target-path-input" class="block text-xs font-medium text-slate-300">Target Deployment Path</label>
+                  <span id="rule-path-status" class="text-xs font-mono"></span>
                 </div>
-                <button id="btn-toggle-autolaunch" type="button" class="w-10 h-5 rounded-full bg-sky-400 p-0.5 flex items-center justify-end transition">
-                  <span class="w-4 h-4 rounded-full bg-slate-950 block"></span>
-                </button>
+                <div class="flex gap-2">
+                  <input id="rule-target-path-input" type="text" class="flex-1 bg-base border border-stroke rounded-lg px-3.5 py-2 text-xs font-mono text-slate-200 focus:border-sky-400" />
+                  <button id="btn-pick-rule-folder" type="button" class="px-3 py-2 rounded-lg bg-card hover:bg-hover text-slate-200 border border-stroke text-xs font-medium shrink-0 transition">
+                    Browse...
+                  </button>
+                </div>
               </div>
 
               <div class="flex items-center justify-end gap-2.5 pt-2">
@@ -399,8 +369,8 @@
         </main>
       </div>
 
-      <!-- BOTTOM ACTIVITY CONSOLE -->
-      <div id="bottom-console" class="h-36 bg-panel border-t border-stroke flex flex-col shrink-0">
+      <!-- BOTTOM ACTIVITY CONSOLE (COLLAPSED BY DEFAULT) -->
+      <div id="bottom-console" class="hidden h-40 bg-panel border-t border-stroke flex flex-col shrink-0">
         <div class="px-4 py-1.5 bg-base border-b border-stroke flex items-center justify-between">
           <div class="flex items-center gap-2 text-[11px] font-mono text-slate-400">
             <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
@@ -416,10 +386,10 @@
 
   <!-- MANIFEST JSON SLIDE-OVER DRAWER -->
   <div id="manifest-backdrop" class="hidden fixed inset-0 bg-black/60 z-40"></div>
-  <aside id="manifest-drawer" class="fixed top-0 right-0 h-full w-full max-w-lg bg-panel border-l border-stroke z-50 transform translate-x-full transition-transform duration-200 flex flex-col shadow-2xl">
+  <aside id="manifest-drawer" role="dialog" aria-modal="true" aria-label="Manifest JSON" inert class="fixed top-0 right-0 h-full w-full max-w-lg bg-panel border-l border-stroke z-50 transform translate-x-full transition-transform duration-200 flex flex-col shadow-2xl">
     <div class="px-5 py-4 border-b border-stroke flex items-center justify-between">
       <div>
-        <h3 class="text-sm font-semibold text-slate-100">data/workshop_manifest.json</h3>
+        <h2 class="text-sm font-semibold text-slate-100">data/workshop_manifest.json</h2>
         <p class="text-[11px] text-slate-400">Live local persistence synced with SteamCMD runner</p>
       </div>
       <div class="flex items-center gap-2">
@@ -427,7 +397,7 @@
           <i data-lucide="copy" class="w-3.5 h-3.5"></i>
           <span>Copy JSON</span>
         </button>
-        <button id="btn-close-manifest" class="p-1.5 rounded-md text-slate-400 hover:text-slate-200 hover:bg-card">
+        <button id="btn-close-manifest" aria-label="Close" class="p-1.5 rounded-md text-slate-400 hover:text-slate-200 hover:bg-card">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
@@ -437,87 +407,142 @@
     </div>
   </aside>
 
-  <!-- REGISTER CUSTOM PATH MODAL -->
-  <div id="custom-game-modal" class="hidden fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
+  <!-- ADD GAME MODAL -->
+  <div id="custom-game-modal" role="dialog" aria-modal="true" aria-label="Add Game" class="hidden fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
     <div class="bg-panel border border-stroke rounded-xl max-w-md w-full p-6 space-y-4 shadow-2xl">
       <div class="flex items-center justify-between">
-        <h3 class="text-sm font-semibold text-slate-100">Register Custom Game Path</h3>
-        <button id="btn-close-custom-modal" class="text-slate-400 hover:text-slate-200"><i data-lucide="x" class="w-4 h-4"></i></button>
+        <h2 class="text-sm font-semibold text-slate-100">Add Game</h2>
+        <button id="btn-close-custom-modal" aria-label="Close modal" class="text-slate-400 hover:text-slate-200"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <div class="space-y-3">
+        <div class="relative">
+          <label for="custom-game-search-input" class="block text-xs text-slate-300 mb-1">Search Steam Game <span class="text-slate-400">(auto-fills Title &amp; AppID)</span></label>
+          <div class="relative">
+            <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+            <input id="custom-game-search-input" type="text" autocomplete="off" placeholder="Type a game name (e.g. RimWorld, Zomboid)..." class="w-full bg-base border border-stroke rounded-lg pl-8 pr-3 py-2 text-xs text-slate-200 placeholder-slate-400 focus:border-sky-400" />
+          </div>
+          <div id="custom-game-search-results" class="hidden absolute left-0 right-0 mt-1 max-h-48 overflow-y-auto bg-card border border-stroke rounded-lg shadow-2xl z-20 divide-y divide-stroke"></div>
+        </div>
         <div>
-          <label class="block text-xs text-slate-400 mb-1">Game Title <span class="text-slate-500">(optional — auto-fetched via AppID)</span></label>
-          <input id="custom-title-input" type="text" placeholder="e.g. RimWorld" class="w-full bg-base border border-stroke rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-sky-400" />
+          <label for="custom-title-input" class="block text-xs text-slate-300 mb-1">Game Title <span class="text-slate-400">(optional — auto-fetched via AppID)</span></label>
+          <input id="custom-title-input" type="text" placeholder="e.g. RimWorld" class="w-full bg-base border border-stroke rounded-lg px-3 py-2 text-xs text-slate-200 placeholder-slate-400 focus:border-sky-400" />
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block text-xs text-slate-400 mb-1">Steam AppID</label>
-            <input id="custom-appid-input" type="text" placeholder="294100" class="w-full bg-base border border-stroke rounded-lg px-3 py-2 text-xs font-mono text-slate-200 focus:outline-none focus:border-sky-400" />
+            <label for="custom-appid-input" class="block text-xs text-slate-300 mb-1">Steam AppID</label>
+            <input id="custom-appid-input" type="text" placeholder="294100" class="w-full bg-base border border-stroke rounded-lg px-3 py-2 text-xs font-mono tabular-nums text-slate-200 placeholder-slate-400 focus:border-sky-400" />
           </div>
           <div>
-            <label class="block text-xs text-slate-400 mb-1">Deployment Mode</label>
-            <select id="custom-mode-input" class="w-full bg-base border border-stroke rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-sky-400">
+            <label for="custom-mode-input" class="block text-xs text-slate-300 mb-1">Deployment Mode</label>
+            <select id="custom-mode-input" class="w-full bg-base border border-stroke rounded-lg px-3 py-2 text-xs text-slate-200 focus:border-sky-400">
+              <option value="">Automatic</option>
               <option value="direct_copy">Direct Copy</option>
+              <option value="flat_copy">Flat File Copy (.vpk)</option>
               <option value="symlink">Symlink / Junction</option>
               <option value="gma_extract">GMA Extract</option>
             </select>
           </div>
         </div>
         <div>
-          <label class="block text-xs text-slate-400 mb-1">Game Install Path</label>
-          <input id="custom-path-input" type="text" placeholder="D:\Games\RimWorld" class="w-full bg-base border border-stroke rounded-lg px-3 py-2 text-xs font-mono text-slate-200 focus:outline-none focus:border-sky-400" />
+          <label for="custom-path-input" class="block text-xs text-slate-300 mb-1">Game Install Path</label>
+          <div class="flex gap-2">
+            <input id="custom-path-input" type="text" placeholder="D:\Games\RimWorld" class="flex-1 bg-base border border-stroke rounded-lg px-3 py-2 text-xs font-mono text-slate-200 placeholder-slate-400 focus:border-sky-400" />
+            <button id="btn-pick-custom-folder" type="button" class="px-3 py-2 rounded-lg bg-card hover:bg-hover text-slate-200 border border-stroke text-xs font-medium shrink-0 transition">
+              Browse...
+            </button>
+          </div>
         </div>
+        <div id="custom-game-error" role="alert" class="hidden text-xs text-rose-300 bg-rose-500/10 border border-rose-400/30 rounded-lg px-3 py-2"></div>
       </div>
       <div class="flex justify-end gap-2 pt-2">
-        <button id="btn-cancel-custom-modal" class="px-3 py-1.5 text-xs text-slate-400 hover:text-slate-200">Cancel</button>
+        <button id="btn-cancel-custom-modal" class="px-3 py-1.5 text-xs text-slate-300 hover:text-slate-100">Cancel</button>
         <button id="btn-submit-custom-game" class="px-4 py-1.5 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 font-semibold text-xs">Add Game</button>
       </div>
     </div>
   </div>
 
   <!-- SETTINGS MODAL (data/config.json) -->
-  <div id="settings-modal" class="hidden fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
+  <div id="settings-modal" role="dialog" aria-modal="true" aria-label="Settings" class="hidden fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4">
     <div class="bg-panel border border-stroke rounded-xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
       <div class="flex items-center justify-between">
         <div>
-          <h3 class="text-sm font-semibold text-slate-100">Daemon Configuration (data/config.json)</h3>
-          <p class="text-[11px] text-slate-400">Configure game library scan roots, Steam Web API key, and tool binaries</p>
+          <h2 class="text-sm font-semibold text-slate-100">Settings</h2>
+          <p class="text-[11px] text-slate-400">Configure game library scan folders, optional Steam Web API key, and tool paths</p>
         </div>
-        <button id="btn-close-settings-modal" class="text-slate-400 hover:text-slate-200"><i data-lucide="x" class="w-4 h-4"></i></button>
+        <button id="btn-close-settings-modal" aria-label="Close settings" class="text-slate-400 hover:text-slate-200"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <div class="space-y-3">
         <div>
-          <label class="block text-xs text-slate-300 mb-1">Game Root Directories to Scan <span class="text-slate-500">(one folder path per line, scanned up to depth 3)</span></label>
+          <div class="flex items-center justify-between mb-1">
+            <label for="settings-roots-input" class="block text-xs text-slate-300">Game Root Directories <span class="text-slate-400">(one per line, depth 7)</span></label>
+            <button id="btn-pick-scan-root" type="button" class="text-[11px] text-sky-300 hover:text-sky-200 font-medium">+ Browse Folder</button>
+          </div>
           <textarea id="settings-roots-input" rows="4" placeholder="C:\Games&#10;D:\Games" class="w-full bg-base border border-stroke rounded-lg px-3 py-2 text-xs font-mono text-slate-200 focus:outline-none focus:border-sky-400"></textarea>
         </div>
         <div>
-          <label class="block text-xs text-slate-300 mb-1">Steam Web API Key <span class="text-slate-500">(optional — enables IPublishedFileService/QueryFiles/v1 search)</span></label>
+          <label for="settings-apikey-input" class="block text-xs text-slate-300 mb-1">Steam Web API Key <span class="text-slate-400">(optional — enables native Workshop text search)</span></label>
           <input id="settings-apikey-input" type="password" placeholder="Paste Steam Web API key..." class="w-full bg-base border border-stroke rounded-lg px-3 py-2 text-xs font-mono text-slate-200 focus:outline-none focus:border-sky-400" />
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label class="block text-xs text-slate-300 mb-1">SteamCMD Binary Path</label>
-            <input id="settings-steamcmd-input" type="text" placeholder="./bin/steamcmd/steamcmd.exe" class="w-full bg-base border border-stroke rounded-lg px-3 py-2 text-xs font-mono text-slate-200 focus:outline-none focus:border-sky-400" />
+            <label for="settings-steamcmd-input" class="block text-xs text-slate-300 mb-1">SteamCMD Binary Path</label>
+            <input id="settings-steamcmd-input" type="text" placeholder="Downloaded automatically" class="w-full bg-base border border-stroke rounded-lg px-3 py-2 text-xs font-mono text-slate-200 focus:outline-none focus:border-sky-400" />
           </div>
           <div>
-            <label class="block text-xs text-slate-300 mb-1">Optional gmad.exe Path</label>
-            <input id="settings-gmad-input" type="text" placeholder="Auto-detect or pure-Python GMA" class="w-full bg-base border border-stroke rounded-lg px-3 py-2 text-xs font-mono text-slate-200 focus:outline-none focus:border-sky-400" />
+            <label for="settings-gmad-input" class="block text-xs text-slate-300 mb-1">gmad Path <span class="text-slate-400">(optional)</span></label>
+            <input id="settings-gmad-input" type="text" placeholder="Empty: built-in extractor" class="w-full bg-base border border-stroke rounded-lg px-3 py-2 text-xs font-mono text-slate-200 focus:outline-none focus:border-sky-400" />
           </div>
         </div>
       </div>
-      <div class="flex justify-end gap-2 pt-2">
-        <button id="btn-cancel-settings-modal" class="px-3 py-1.5 text-xs text-slate-400 hover:text-slate-200">Cancel</button>
-        <button id="btn-save-settings" class="px-4 py-1.5 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 font-semibold text-xs">Save Configuration</button>
+      <div class="flex items-center justify-between gap-2 pt-3 border-t border-stroke">
+        <button id="btn-open-manifest" type="button" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-card hover:bg-hover text-slate-300 border border-stroke transition">
+          <i data-lucide="file-json" class="w-3.5 h-3.5 text-sky-400"></i>
+          <span>View Manifest JSON</span>
+        </button>
+        <div class="flex items-center gap-2">
+          <button id="btn-cancel-settings-modal" class="px-3 py-1.5 text-xs text-slate-400 hover:text-slate-200">Cancel</button>
+          <button id="btn-save-settings" class="px-4 py-1.5 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 font-semibold text-xs">Save Settings</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MOD DETAIL MODAL -->
+  <div id="mod-detail-modal" role="dialog" aria-modal="true" aria-label="Workshop Item Details" class="hidden fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4">
+    <div class="bg-panel border border-stroke rounded-xl max-w-xl w-full overflow-hidden shadow-2xl flex flex-col max-h-[85vh]">
+      <div id="mod-detail-media" class="h-48 bg-base border-b border-stroke overflow-hidden relative shrink-0"></div>
+      <div class="p-5 space-y-3 overflow-y-auto flex-1">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <h2 id="mod-detail-title" class="text-base font-semibold text-slate-100 leading-snug text-balance">—</h2>
+            <div id="mod-detail-meta" class="text-xs text-slate-400 mt-0.5">—</div>
+          </div>
+          <button id="btn-close-mod-detail" aria-label="Close details" class="p-1.5 rounded-md text-slate-400 hover:text-slate-100 hover:bg-card">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+        <div id="mod-detail-tags" class="flex flex-wrap gap-1.5"></div>
+        <p id="mod-detail-desc" class="text-xs text-slate-300 leading-relaxed whitespace-pre-line"></p>
+      </div>
+      <div class="px-5 py-3.5 bg-base/60 border-t border-stroke flex items-center justify-between gap-3 shrink-0">
+        <button id="btn-mod-detail-steam" type="button" class="px-3 py-1.5 rounded-lg bg-card hover:bg-hover text-slate-200 border border-stroke text-xs font-medium inline-flex items-center gap-1.5 transition">
+          <i data-lucide="external-link" class="w-3.5 h-3.5 text-sky-400"></i>
+          <span>Open on Steam</span>
+        </button>
+        <button id="btn-mod-detail-sub" type="button" class="px-4 py-1.5 rounded-lg bg-sky-400 hover:bg-sky-300 text-slate-950 font-semibold text-xs inline-flex items-center gap-1.5 transition">
+          <span>Subscribe</span>
+        </button>
       </div>
     </div>
   </div>
 
   <!-- TOAST NOTIFICATION -->
-  <div id="toast-box" class="fixed bottom-40 right-5 bg-card border border-sky-400/40 text-slate-100 px-4 py-2.5 rounded-lg shadow-xl text-xs font-medium flex items-center gap-2 transform translate-y-6 opacity-0 pointer-events-none transition-all duration-200 z-50">
-    <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400"></i>
-    <span id="toast-text">Saved</span>
+  <div id="toast-box" role="status" aria-live="polite" class="fixed bottom-5 right-5 max-w-sm bg-card border border-stroke text-slate-100 px-4 py-2.5 rounded-lg shadow-xl text-xs font-medium flex items-center gap-2.5 opacity-0 pointer-events-none z-[60]">
+    <span id="toast-icon-ok" class="text-emerald-400 shrink-0"><i data-lucide="check-circle-2" class="w-4 h-4"></i></span>
+    <span id="toast-icon-error" class="hidden text-rose-300 shrink-0"><i data-lucide="alert-circle" class="w-4 h-4"></i></span>
+    <span id="toast-text"></span>
   </div>
 
-  <script type="module" src="/static/js/app.js"></script>
+  <script type="module" src="/static/js/app.js?v=1.4"></script>
 </body>
 </html>

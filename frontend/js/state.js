@@ -3,7 +3,7 @@
  */
 
 export const appState = {
-  version: '1.0.0',
+  version: '',
   apiBaseUrl: window.location.origin,
   steamcmdReady: false,
   steamcmdBootstrapping: false,
@@ -20,17 +20,27 @@ export const appState = {
   selectedAppId: null,
   activeTab: 'installed',
   installedFilter: 'all',
-  browseMode: 'native',
-  browseTag: 'All',
+  browseRequiredTags: [],
+  browseExcludedTags: [],
+  browsePage: 1,
+  browseTotalByApp: {},
+  browseTotalPagesByApp: {},
+  browseTagGroupsByApp: {},
   browseLoading: false,
-  consoleVisible: true,
+  consoleVisible: false,
 
   // Pending optimistic download IDs before SSE refresh arrives
   downloadingIds: new Set(),
 
+  // Workshop ID whose Remove button is waiting for its second click. Kept here because the list is
+  // redrawn while downloads run, which would otherwise cancel the question.
+  confirmRemove: null,
+
+  // Unsaved edits on the Deployment Rules tab: { appId, mode, targetPath }
+  ruleDraft: null,
+
   games: [],
   catalogByApp: {},
-  catalogTagsByApp: {},
   manifestRaw: null,
   logs: [],
 };

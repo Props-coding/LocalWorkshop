@@ -13,12 +13,16 @@ from backend.storage import StateStore
 PUBLISHED_FILE_DETAILS_URL = (
     "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/"
 )
+COLLECTION_DETAILS_URL = (
+    "https://api.steampowered.com/ISteamRemoteStorage/GetCollectionDetails/v1/"
+)
 QUERY_FILES_URL = (
     "https://api.steampowered.com/IPublishedFileService/QueryFiles/v1/"
 )
 PLAYER_SUMMARIES_URL = (
     "https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/"
 )
+STORE_SEARCH_URL = "https://store.steampowered.com/api/storesearch/"
 
 URL_ID_QUERY_RE = re.compile(r"[?&]id=(\d{5,15})")
 STANDALONE_ID_RE = re.compile(r"\b(\d{5,15})\b")
@@ -265,16 +269,91 @@ async def fetch_published_file_details(
     return [_normalize_workshop_detail(item, creator_map) for item in valid_raw]
 
 
+async def fetch_collection_children(
+    collection_id: str,
+    store: Optional[StateStore] = None,
+) -> List[str]:
+    """Query keyless ISteamRemoteStorage/GetCollectionDetails/v1/ to get child Workshop IDs."""
+    wid = extract_workshop_id(collection_id)
+    form_data = {"collectioncount": "1", "publishedfileids[0]": wid}
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+        resp = await client.post(COLLECTION_DETAILS_URL, data=form_data)
+        resp.raise_for_status()
+        payload = resp.json()
+
+    details = payload.get("response", {}).get("collectiondetails", [])
+    if not details or not isinstance(details[0], dict):
+        return []
+    first = details[0]
+    if int(first.get("result", 0)) != 1:
+        return []
+
+    children: List[str] = []
+    for child in first.get("children") or []:
+        cid = str(child.get("publishedfileid", "")).strip()
+        if cid.isdigit() and cid not in children:
+            children.append(cid)
+
+    if children and store:
+        store.logs.push(
+            "API",
+            f"Resolved Workshop collection {wid} -> {len(children)} item(s)",
+        )
+    return children
+
+
+async def search_steam_games(query: str, limit: int = 8) -> List[Dict[str, Any]]:
+    """Keyless Steam Store search by game name so users don't need to look up AppIDs."""
+    q = (query or "").strip()
+    if len(q) < 2:
+        return []
+
+    async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+        resp = await client.get(
+            STORE_SEARCH_URL,
+            params={"term": q, "l": "english", "cc": "US"},
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+
+    raw_items = payload.get("items") or []
+    results: List[Dict[str, Any]] = []
+    for item in raw_items[:limit]:
+        app_id = str(item.get("id") or "").strip()
+        name = str(item.get("name") or "").strip()
+        if not app_id or not name:
+            continue
+        results.append(
+            {
+                "appId": app_id,
+                "title": name,
+                "headerImage": item.get("tiny_image")
+                or f"https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{app_id}/header.jpg",
+            }
+        )
+    return results
+
+
 async def resolve_workshop_item(
     url_or_id: str,
     store: Optional[StateStore] = None,
 ) -> Dict[str, Any]:
-    """Resolve a single Steam Workshop URL or numeric ID into full metadata."""
+    """Resolve a single Steam Workshop URL or numeric ID (item or collection) into full metadata."""
     wid = extract_workshop_id(url_or_id)
     results = await fetch_published_file_details([wid], store=store, resolve_authors_xml=True)
     if not results:
         raise ValueError(f"Steam Workshop item {wid} was not found or is private/unavailable.")
-    return results[0]
+    item = results[0]
+
+    # Check if this Workshop ID is a Collection via keyless GetCollectionDetails/v1/
+    try:
+        children_ids = await fetch_collection_children(wid, store=store)
+    except Exception:
+        children_ids = []
+
+    item["is_collection"] = len(children_ids) > 0
+    item["children_ids"] = children_ids
+    return item
 
 
 def _map_query_type(query_type: str) -> int:

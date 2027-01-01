@@ -22,3 +22,6 @@ ENV/
 *.log
 .DS_Store
 Thumbs.db
+
+# Rust / Tauri build artifacts
+src-tauri/target/

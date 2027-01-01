@@ -111,10 +111,16 @@ def _resolve_game_root(marker_file: Path, scan_root: Path) -> Path:
     scan_root_resolved = scan_root.resolve()
     cur = marker_file.parent.resolve()
 
-    # 1. Walk upward looking for the closest ancestor directory that directly houses the game .exe
+    # 1. Walk upward looking for the closest non-engine ancestor directory that directly houses the game .exe
     probe = cur
     while probe != scan_root_resolved and scan_root_resolved in probe.parents:
-        if _has_direct_game_exe(probe):
+        name_low = probe.name.lower()
+        if (
+            name_low not in ENGINE_SUBFOLDER_NAMES
+            and not name_low.endswith("_data")
+            and not name_low.startswith("steamv")
+            and _has_direct_game_exe(probe)
+        ):
             return probe
         probe = probe.parent
 
@@ -185,6 +191,7 @@ def discover_local_game_markers(root_dirs: List[str], max_depth: int = 7) -> Dic
                     if d.lower() not in SKIP_DIR_NAMES and not d.startswith(".")
                 ]
 
+                found_in_current = False
                 for fname in files:
                     lower = fname.lower()
                     if lower == "steam_appid.txt" or lower.endswith(".ini"):
@@ -196,10 +203,34 @@ def discover_local_game_markers(root_dirs: List[str], max_depth: int = 7) -> Dic
                         if _has_game_executable(game_dir, max_sub_depth=3):
                             if app_id not in discovered:
                                 discovered[app_id] = (game_dir, marker)
+                            found_in_current = True
+
+                # Once a directory itself yields a valid game marker, do not recurse into
+                # nested subfolders (e.g. Left 4 Dead 2\bin\steam_appid.txt SDK tool IDs).
+                if found_in_current and depth >= 1:
+                    dirs[:] = []
         except OSError:
             continue
 
-    return discovered
+    # Deduplicate by resolved game_dir (keep the shallowest marker per game directory,
+    # and drop any marker nested inside an already-discovered game directory).
+    sorted_items = sorted(
+        discovered.items(),
+        key=lambda kv: (len(kv[1][0].resolve().parts), len(kv[1][1].resolve().parts)),
+    )
+    deduped: Dict[str, Tuple[Path, Path]] = {}
+    accepted_dirs: List[Path] = []
+    for app_id, (game_dir, marker) in sorted_items:
+        resolved_dir = game_dir.resolve()
+        if any(
+            resolved_dir == existing or existing in resolved_dir.parents
+            for existing in accepted_dirs
+        ):
+            continue
+        deduped[app_id] = (game_dir, marker)
+        accepted_dirs.append(resolved_dir)
+
+    return deduped
 
 
 async def resolve_steam_app_details(

@@ -234,6 +234,8 @@ class StateStore:
                                 "localTs": m.time_updated,
                                 "steamTs": m.remote_time_updated or m.time_updated,
                                 "status": m.status,
+                                "enabled": m.enabled,
+                                "errorMessage": m.error_message,
                                 "localCachePath": m.local_cache_path,
                                 "deployedTargetPath": m.deployed_target_path,
                             }
