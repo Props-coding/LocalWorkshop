@@ -14,7 +14,7 @@
   <a href="#privacy">Privacy</a>
 </p>
 
-<img src=".github/readme/preview-dark.svg" width="100%" alt="LocalWorkshop: library and updates, Steam Workshop browser, and per-game deployment rules">
+<img src="docs/app-window.png" width="100%" alt="LocalWorkshop v2.0.0 desktop interface">
 
 </div>
 
